@@ -132,20 +132,6 @@ function checkHeader(h) {
   if (!h || h.format !== FORMAT || h.v !== 1 || !h.kdf || !h.wrap || !h.rwrap) throw new VaultError('This is not a Tijori vault.');
 }
 
-/**
- * Sync sign-in password, derived from the vault passphrase so there is only one secret to remember.
- * Domain-separated from the vault key (different salt and a final SHA-256), so it unlocks the sync account
- * and nothing else: someone holding it can download the ciphertext but still cannot decrypt it, and guessing the
- * passphrase from it costs the same 600k PBKDF2 rounds per try as attacking the vault header directly.
- */
-export async function syncPassword(passphrase, email, iterations = PBKDF2_ITER) {
-  const salt = enc.encode('tijori-sync-auth:v1:' + String(email).trim().toLowerCase());
-  const base = await subtle.importKey('raw', enc.encode(passphrase.normalize('NFKC')), 'PBKDF2', false, ['deriveBits']);
-  const bits = await subtle.deriveBits({ name: 'PBKDF2', hash: 'SHA-256', salt, iterations }, base, 256);
-  const digest = new Uint8Array(await subtle.digest('SHA-256', bits));
-  return [...digest].map((b) => b.toString(16).padStart(2, '0')).join('');
-}
-
 /** Rough strength check for a passphrase. Returns { ok, score 0-4, hint }. */
 export function passphraseStrength(p) {
   p = p || '';

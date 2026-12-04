@@ -55,9 +55,18 @@ async function boot() {
   if ('serviceWorker' in navigator && location.protocol !== 'file:') navigator.serviceWorker.register('sw.js').catch(() => {});
   if (!globalThis.crypto?.subtle) return gateError('This browser cannot encrypt data here. Open Tijori over https (or on localhost) in a current browser.');
   try {
+    const signin = sync.configured() ? await sync.completeSignIn() : null;
     const v = await store.loadVault();
     S.header = v?.header || null;
-    renderGate(S.header ? 'unlock' : 'welcome');
+    if (S.header) {
+      renderGate('unlock');
+      if (signin === 'signed-in') { S._afterSignIn = true; toast(`Signed in as ${sync.account()?.email}. Unlock to start syncing.`); }
+      else if (signin) toast(signin);
+      return;
+    }
+    if (signin && signin !== 'signed-in') { renderGate('welcome'); return gateErr(signin); }
+    if (sync.configured() && sync.signedIn()) return onboardSignedIn();
+    renderGate('welcome');
   } catch (e) {
     gateError('Could not open on-device storage. Private browsing can block it. ' + (e?.message || ''));
   }
@@ -84,6 +93,8 @@ function gateError(msg) {
   $('#main').innerHTML = `<div class="gate"><div class="card"><img class="logo" src="icons/icon.svg" alt=""><h1>Tijori</h1><p class="errbox">${esc(msg)}</p></div></div>`;
 }
 
+const GOOGLE_ICON = `<svg class="ic" viewBox="0 0 48 48" aria-hidden="true" style="stroke:none"><path fill="#EA4335" d="M24 9.5c3.5 0 6.6 1.2 9.1 3.6l6.8-6.8C35.8 2.4 30.3 0 24 0 14.6 0 6.6 5.4 2.6 13.3l7.9 6.2C12.4 13.6 17.7 9.5 24 9.5z"/><path fill="#4285F4" d="M46.1 24.5c0-1.6-.1-3.1-.4-4.5H24v9h12.4c-.5 2.9-2.2 5.3-4.6 7l7.2 5.6c4.2-3.9 7.1-9.6 7.1-17.1z"/><path fill="#FBBC05" d="M10.5 28.5a14.5 14.5 0 0 1 0-9l-7.9-6.2a24 24 0 0 0 0 21.4l7.9-6.2z"/><path fill="#34A853" d="M24 48c6.5 0 11.9-2.1 15.9-5.8l-7.2-5.6c-2 1.4-4.7 2.3-8.7 2.3-6.3 0-11.6-4.1-13.5-9.9l-7.9 6.2C6.6 42.6 14.6 48 24 48z"/></svg>`;
+
 const FACTS = `<ul class="facts">
   <li>${icon('shield')}<span>Everything is encrypted on this device with AES-256 before it is saved. Without your passphrase the stored data is unreadable.</span></li>
   <li>${icon('lock')}<span>No tracking. Your data stays on this device; if you turn on sync, only the encrypted vault is uploaded to your own server.</span></li>
@@ -100,14 +111,16 @@ function renderGate(step, extra = {}) {
     main.innerHTML = `<div class="gate"><div class="card">${head}
       <p class="lead">A private, encrypted vault that lives on your device.</p>
       ${FACTS}
-      <button class="btn primary wide" data-act="gate-create">Create my vault</button>
-      ${sync.configured() ? `<button class="btn wide" data-act="gate-sync">${icon('refresh')}Already using Tijori with sync on? Restore it here</button>` : ''}
+      ${sync.configured() ? `<button class="btn primary wide" data-act="google">${GOOGLE_ICON}Continue with Google</button>
+      <p class="note center">Google only decides who may download your encrypted vault, so your devices stay in sync. Your passphrase never leaves this device.</p>
+      <p class="errbox" id="gateErr" hidden></p>
+      <button class="btn wide" data-act="gate-create">Use on this device only (no sync)</button>` : `<button class="btn primary wide" data-act="gate-create">Create my vault</button>`}
       <button class="btn ghost wide" data-act="gate-restore">${icon('upload')}Restore from an encrypted backup</button>
       <input type="file" id="restoreFile" accept=".tijori,application/json" hidden>
     </div></div>`;
   } else if (step === 'create') {
     main.innerHTML = `<div class="gate"><div class="card">${head}
-      <p class="lead">Choose a passphrase. It is the only way in, and it is never stored anywhere.</p>
+      <p class="lead">${sync.signedIn() ? `Signed in as <b>${esc(sync.account().email)}</b>. ` : ''}Choose a passphrase. It is the only way to open your vault, and it is never stored or sent anywhere.</p>
       <form id="createForm" class="sec" autocomplete="off">
         <div class="field"><label for="p1">Passphrase</label>
           <input type="password" id="p1" autocomplete="new-password" required minlength="10" autofocus>
@@ -115,7 +128,7 @@ function renderGate(step, extra = {}) {
         <div class="field"><label for="p2">Type it again</label><input type="password" id="p2" autocomplete="new-password" required></div>
         <p class="errbox" id="gateErr" hidden></p>
         <button class="btn primary wide" type="submit" id="createBtn">Create encrypted vault</button>
-        <button class="btn ghost wide" type="button" data-act="gate-back">Back</button>
+        <button class="btn ghost wide" type="button" data-act="${sync.signedIn() ? 'google-out' : 'gate-back'}">${sync.signedIn() ? 'Use a different Google account' : 'Back'}</button>
       </form></div></div>`;
     const p1 = $('#p1');
     p1.addEventListener('input', () => {
@@ -134,35 +147,42 @@ function renderGate(step, extra = {}) {
     </div></div>`;
     $('#savedIt').addEventListener('change', (e) => { $('#enterBtn').disabled = !e.target.checked; });
     S._recovery = extra.recovery;
-  } else if (step === 'syncsetup') {
+  } else if (step === 'checking') {
     main.innerHTML = `<div class="gate"><div class="card">${head}
-      <p class="lead"><b>Use Tijori on more than one device?</b> Turn on sync to keep your phone and laptop in step and to get your vault back if you lose a phone.</p>
-      <ul class="facts">
-        <li>${icon('shield')}<span>Only the encrypted vault is uploaded. Your passphrase never leaves this device.</span></li>
-        <li>${icon('lock')}<span>You sign in with this email plus the passphrase you just chose. Nothing else to remember.</span></li>
-      </ul>
-      <form id="ssForm" class="sec" autocomplete="off">
-        <div class="field"><label for="ssemail">Email</label><input type="text" inputmode="email" id="ssemail" autocomplete="username" required autofocus>
-          <span class="hint">Use this same email when you restore on another device.</span></div>
-        <div class="field"><label for="sscode">Invite code</label><input type="text" id="sscode" autocapitalize="characters" spellcheck="false" autocomplete="off" placeholder="XXXX-XXXX-XXXX">
-          <span class="hint">From whoever runs this Tijori. Only needed to create the sync account.</span></div>
-        <p class="errbox" id="gateErr" hidden></p>
-        <button class="btn primary wide" type="submit" id="ssBtn">${icon('refresh')}Turn on sync</button>
-        <button class="btn ghost wide" type="button" data-act="gate-skip-sync">Not now (you can turn it on later in Settings)</button>
-      </form></div></div>`;
-    $('#ssForm').addEventListener('submit', onSyncSetup);
-  } else if (step === 'syncrestore') {
+      <p class="lead"><span class="spinner" style="display:inline-block;vertical-align:-3px"></span> Checking your account…</p></div></div>`;
+  } else if (step === 'offline') {
     main.innerHTML = `<div class="gate"><div class="card">${head}
-      <p class="lead">For a vault you already sync from another device. Use the <b>email you set in Settings → Sync</b> on that device, and your vault passphrase. The vault downloads encrypted and opens here.</p>
-      <p class="note">Haven't turned on sync anywhere yet? Go back and choose <b>Create my vault</b>; you can turn on sync while setting it up.</p>
-      <form id="srForm" class="sec" autocomplete="off">
-        <div class="field"><label for="sremail">Email</label><input type="text" inputmode="email" id="sremail" autocomplete="username" required autofocus></div>
-        <div class="field"><label for="srpass">Vault passphrase</label><input type="password" id="srpass" autocomplete="current-password" required></div>
+      <p class="errbox">${esc(extra.msg)}</p>
+      <button class="btn primary wide" data-act="google-retry">${icon('refresh')}Try again</button>
+      <button class="btn ghost wide" data-act="google-out">Sign out of Google</button></div></div>`;
+  } else if (step === 'invite') {
+    main.innerHTML = `<div class="gate"><div class="card">${head}
+      <p class="lead">Signed in as <b>${esc(sync.account()?.email)}</b>. Tijori is invite-only: enter your invite code. You only need it once.</p>
+      <form id="invForm" class="sec" autocomplete="off">
+        <div class="field"><label for="invcode">Invite code</label><input type="text" id="invcode" autocapitalize="characters" spellcheck="false" placeholder="XXXX-XXXX-XXXX" required autofocus></div>
         <p class="errbox" id="gateErr" hidden></p>
-        <button class="btn primary wide" type="submit" id="srBtn">${icon('download')}Download and unlock</button>
-        <button class="btn ghost wide" type="button" data-act="gate-back">Back</button>
+        <button class="btn primary wide" type="submit" id="invBtn">Continue</button>
+        <button class="btn ghost wide" type="button" data-act="google-out">Use a different Google account</button>
       </form></div></div>`;
-    $('#srForm').addEventListener('submit', onSyncRestore);
+    $('#invForm').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      busy($('#invBtn'), true, 'Checking…');
+      try { await sync.redeemInvite($('#invcode').value); onboardSignedIn(); }
+      catch (err) { busy($('#invBtn'), false); gateErr(err.message); }
+    });
+  } else if (step === 'openremote') {
+    const rec = extra.rec;
+    main.innerHTML = `<div class="gate"><div class="card">${head}
+      <p class="lead">Signed in as <b>${esc(sync.account()?.email)}</b>. Your synced vault is ready. ${rec ? 'Enter your recovery key.' : 'Enter its passphrase to open it on this device.'}</p>
+      <form id="orForm" class="sec" autocomplete="off">
+        <div class="field"><label for="orsecret">${rec ? 'Recovery key' : 'Passphrase'}</label>
+          <input type="${rec ? 'text' : 'password'}" id="orsecret" ${rec ? 'autocapitalize="characters" spellcheck="false"' : 'autocomplete="current-password"'} required autofocus></div>
+        <p class="errbox" id="gateErr" hidden></p>
+        <button class="btn primary wide" type="submit" id="orBtn">${icon('download')}Open my vault</button>
+      </form>
+      <button class="linkbtn" data-act="${rec ? 'remote-pass' : 'remote-rec'}">${rec ? 'Use my passphrase instead' : 'Forgot passphrase? Use recovery key'}</button>
+      <button class="btn ghost wide" data-act="google-out">Use a different Google account</button></div></div>`;
+    $('#orForm').addEventListener('submit', (e) => openRemoteVault(e, extra.remote, rec));
   } else if (step === 'unlock' || step === 'recover') {
     const rec = step === 'recover';
     main.innerHTML = `<div class="gate"><div class="card">${head}
@@ -199,7 +219,7 @@ async function onCreate(e) {
     const data = blankData();
     await store.saveVault(header, await C.seal(key, data));
     S.header = header; S._pendingKey = key; S._pendingData = data;
-    S._pendingPass = p1; // held in memory only for the optional sync step right after; wiped when entering the app
+    await store.setMeta({ version: 0, dirty: sync.signedIn(), headerDirty: false, lastSync: null });
     store.persist();
     renderGate('recovery', { recovery });
   } catch (err) {
@@ -257,21 +277,16 @@ function askNewPassphrase(dek, data) {
     await store.saveVault(header);
     await markDirty(true);
     S.header = header;
-    let syncNote = '';
-    if (sync.signedIn()) {
-      try { await sync.changePassword(await C.syncPassword(a, sync.account().email)); }
-      catch { syncNote = ' Sync sign-in could not be updated; sign in to sync again from Settings.'; await sync.signOut(); }
-    }
     const key = await C.unlockWithPassphrase(header, a);
     enterApp(key, data);
-    toast('Passphrase changed. Your recovery key still works.' + syncNote);
+    toast('Passphrase changed. Your recovery key still works.');
   });
 }
 
 function enterApp(key, data) {
   S.key = key;
   S.data = migrate(data);
-  S._pendingKey = S._pendingData = S._recovery = S._pendingPass = null;
+  S._pendingKey = S._pendingData = S._recovery = null;
   S.lastActive = Date.now();
   document.body.classList.remove('locked');
   S.view = (location.hash.slice(1) in VIEWS) ? location.hash.slice(1) : 'home';
@@ -279,7 +294,8 @@ function enterApp(key, data) {
   render();
   checkNotify();
   if (S.data.settings.navOnline) refreshNavs(true);
-  syncNow();
+  syncNow({ loud: Boolean(S._afterSignIn) });
+  S._afterSignIn = false;
 }
 
 function migrate(d) {
@@ -289,7 +305,7 @@ function migrate(d) {
 
 function lock(reason) {
   if (!S.key && !S._pendingKey) return;
-  S.key = null; S.data = null; S._pendingKey = null; S._pendingData = null; S._pendingPass = null;
+  S.key = null; S.data = null; S._pendingKey = null; S._pendingData = null;
   $('#main').innerHTML = '';
   renderGate('unlock');
   if (reason) toast(reason);
@@ -787,11 +803,6 @@ function changePassphrase() {
     try {
       const dek = await C.unlockWithPassphrase(S.header, $('#cur').value, true);
       const header = await C.rewrapPassphrase(S.header, dek, a);
-      if (sync.signedIn()) {
-        // the sync sign-in is derived from the passphrase, so it has to move with it (needs a connection)
-        try { await sync.changePassword(await C.syncPassword(a, sync.account().email)); }
-        catch (x) { throw new Error('Could not update your sync sign-in, so the passphrase was not changed. Check your connection and try again. (' + x.message + ')'); }
-      }
       await saving;
       await store.saveVault(header);
       await markDirty(true);
@@ -972,6 +983,14 @@ async function syncNow({ loud = false } = {}) {
   setSyncStatus('syncing');
   try {
     await saving;
+    if (S.sync.member !== true) {
+      S.sync.member = await sync.isMember();
+      if (!S.sync.member) {
+        setSyncStatus('invite', 'Enter your invite code to start syncing.');
+        if (loud) inviteSheet();
+        return;
+      }
+    }
     let meta;
     for (let attempt = 0; ; attempt++) {
       if (attempt > 4) throw new sync.SyncError('Too many devices saving at once. Will retry shortly.');
@@ -1039,16 +1058,17 @@ function syncSection() {
   if (!sync.configured()) return '';
   const acct = sync.account();
   const st = S.sync;
-  const statusLine = { syncing: 'Syncing…', ok: `Synced ${ago(st.lastSync)}`, error: `Not synced: ${esc(st.msg)}`, signedout: esc(st.msg), foreign: esc(st.msg), idle: st.lastSync ? `Synced ${ago(st.lastSync)}` : 'Waiting to sync' }[st.status] || '';
+  const statusLine = { syncing: 'Syncing…', ok: `Synced ${ago(st.lastSync)}`, error: `Not synced: ${esc(st.msg)}`, signedout: esc(st.msg), foreign: esc(st.msg), invite: esc(st.msg), idle: st.lastSync ? `Synced ${ago(st.lastSync)}` : 'Waiting to sync' }[st.status] || '';
   if (!acct) {
     return `<section class="sec"><h2 class="ch">Sync</h2><div class="card flush set">
-      <div class="opt"><div class="d"><b>Sync across your devices</b><span>Keeps phone and laptop in step and survives a lost phone. Only the encrypted vault is uploaded (to your own Supabase project, ${esc(sync.host())}); it is unreadable without your passphrase.</span></div>
-        <button class="btn small" data-act="sync-on">${icon('refresh')}Turn on</button></div>
+      <div class="opt"><div class="d"><b>Sync across your devices</b><span>Keeps phone and laptop in step and survives a lost phone. Sign in with Google; only the encrypted vault is uploaded (to ${esc(sync.host())}), unreadable without your passphrase. Tijori locks while you sign in.</span></div>
+        <button class="btn small" data-act="google">${GOOGLE_ICON}Sign in</button></div>
     </div></section>`;
   }
   return `<section class="sec"><h2 class="ch">Sync <span class="aside">end-to-end encrypted</span></h2><div class="card flush set">
-    <div class="opt"><div class="d"><b>${esc(acct.email)}</b><span class="${st.status === 'error' || st.status === 'foreign' ? 'sync-bad' : ''}">${statusLine}</span></div>
+    <div class="opt"><div class="d"><b>${esc(acct.email)}</b><span class="${['error', 'foreign', 'invite'].includes(st.status) ? 'sync-bad' : ''}">${statusLine}</span></div>
       <button class="btn small" data-act="sync-now" ${st.status === 'syncing' ? 'disabled' : ''}>${icon('refresh')}Sync now</button></div>
+    ${st.status === 'invite' ? `<div class="opt"><div class="d"><b>Invite code needed</b><span>Tijori is invite-only. Enter your code once to start syncing.</span></div><button class="btn small primary" data-act="sync-invite">Enter code</button></div>` : ''}
     ${st.foreign ? `<div class="opt" style="flex-direction:column;align-items:stretch"><div class="d"><b>Two different vaults</b><span>The vault in your sync account was created on another device and does not match this one. Pick which one to keep. The other is replaced; download a backup first if unsure.</span></div>
       <div class="row"><button class="btn small" data-act="sync-use-remote">${icon('download')}Use the synced vault here</button><button class="btn small danger" data-act="sync-use-local">${icon('upload')}Replace synced with this device</button></div></div>` : ''}
     <div class="opt"><div class="d"><b>Sign out of sync</b><span>Keeps your data on this device; stops syncing it.</span></div><button class="btn small" data-act="sync-off">Sign out</button></div>
@@ -1056,107 +1076,58 @@ function syncSection() {
   </div></section>`;
 }
 
-function syncSignInSheet() {
-  openSheet('Turn on sync', `<form id="sform" class="sec" autocomplete="off">
-    <p>Sync signs in with your email and the same passphrase that unlocks this vault, so there is nothing new to remember. Tijori turns them into a separate sign-in password; your passphrase and decrypted data never leave this device.</p>
-    <div class="field"><label for="semail">Email</label><input type="text" inputmode="email" id="semail" autocomplete="username" required></div>
-    <div class="field"><label for="spass">Vault passphrase</label><input type="password" id="spass" autocomplete="current-password" required></div>
-    <p class="note" id="snote" hidden></p>
-    <div class="field" id="sinvite" hidden><label for="scode">Invite code</label>
-      <input type="text" id="scode" autocapitalize="characters" spellcheck="false" autocomplete="off" placeholder="XXXX-XXXX-XXXX">
-      <span class="hint">New sync accounts need an invite code from whoever runs this Tijori.</span></div>
-    <p class="errbox" id="ferr" hidden></p></form>`,
-  `<span class="grow"></span><button class="btn primary" type="submit" form="sform" id="sgo">Sign in</button>`);
-  let create = false;
-  $('#sform').addEventListener('submit', async (e) => {
-    e.preventDefault();
-    const email = $('#semail').value.trim().toLowerCase(), pass = $('#spass').value, err = $('#ferr');
-    err.hidden = true;
-    if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) { err.textContent = 'Enter a valid email address.'; err.hidden = false; return; }
-    busy($('#sgo'), true, 'Signing in…');
-    try {
-      await C.unlockWithPassphrase(S.header, pass); // must be this vault's passphrase
-      const pw = await C.syncPassword(pass, email);
-      if (create) {
-        const code = $('#scode').value.trim();
-        if (!code) { busy($('#sgo'), false); err.textContent = 'Enter your invite code to create the account.'; err.hidden = false; $('#scode').focus(); return; }
-        await sync.signUp(email, pw, code);
-      }
-      else if (!(await sync.signIn(email, pw))) {
-        create = true;
-        busy($('#sgo'), false);
-        $('#sgo').textContent = 'Create sync account';
-        $('#snote').textContent = `No sync account for ${email} with this passphrase. To create one, enter your invite code. (If you set up sync before with a different passphrase, sign in on that device and change it there.)`;
-        $('#snote').hidden = false;
-        $('#sinvite').hidden = false;
-        $('#scode').focus();
-        return;
-      }
-      const m = await store.getMeta();
-      await store.setMeta({ ...m, version: 0, dirty: true }); // first sync: merge with whatever is on the server
-      closeSheet();
-      toast(create ? 'Sync account created' : 'Signed in to sync');
-      S.sync.status = 'syncing';
-      rerender();
-      syncNow({ loud: true });
-    } catch (ex) {
-      busy($('#sgo'), false);
-      err.textContent = /already registered/i.test(ex.message) ? 'That email already has a sync account with a different passphrase.' : ex.message;
-      err.hidden = false;
-    }
-  });
-}
-
-/** Optional step right after creating a vault: create (or join) the sync account, then open the app and upload. */
-async function onSyncSetup(e) {
-  e.preventDefault();
-  const email = $('#ssemail').value.trim().toLowerCase(), code = $('#sscode').value.trim();
-  if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) return gateErr('Enter a valid email address.');
-  busy($('#ssBtn'), true, 'Setting up sync…');
-  gateErr('');
+/** No vault on this device yet, but signed in with Google: invite → open synced vault, or create a new one. */
+async function onboardSignedIn() {
+  renderGate('checking');
   try {
-    const pw = await C.syncPassword(S._pendingPass, email);
-    const existing = await sync.signIn(email, pw);
-    if (!existing) {
-      if (!code) { busy($('#ssBtn'), false); $('#sscode').focus(); return gateErr('Enter your invite code to create the sync account.'); }
-      await sync.signUp(email, pw, code);
-    }
-    await store.setMeta({ version: 0, dirty: true, headerDirty: false, lastSync: null });
-    enterApp(S._pendingKey, S._pendingData); // starts the first sync; a vault already on this account is never overwritten
-    if (existing) toast('This email already had a sync account. If it holds another vault, Settings → Sync lets you choose which to keep.');
-    else toast('Sync is on');
-  } catch (err) {
-    busy($('#ssBtn'), false);
-    gateErr(/already registered/i.test(err.message)
-      ? 'This email already has a sync account with a different passphrase. Use another email, or choose "Not now" and restore with that passphrase instead.'
-      : err.message);
+    if (!(await sync.isMember())) return renderGate('invite');
+    const remote = await sync.pull();
+    if (remote) return renderGate('openremote', { remote });
+    renderGate('create');
+  } catch (e) {
+    if (e.signedOut) return renderGate('welcome');
+    renderGate('offline', { msg: e.message });
   }
 }
 
-async function onSyncRestore(e) {
+async function openRemoteVault(e, remote, rec) {
   e.preventDefault();
-  const email = $('#sremail').value.trim().toLowerCase(), pass = $('#srpass').value;
-  busy($('#srBtn'), true, 'Signing in…');
+  busy($('#orBtn'), true, 'Decrypting…');
   gateErr('');
   try {
-    const ok = await sync.signIn(email, await C.syncPassword(pass, email));
-    if (!ok) throw new Error('No sync account matches this email and passphrase. Check both, and make sure sync is turned on (Settings → Sync) on the device where you created the vault, using this same email.');
-    const remote = await sync.pull();
-    if (!remote) throw new Error('Signed in, but there is no synced vault on this account yet. Turn on sync on your other device first.');
-    busy($('#srBtn'), true, 'Decrypting…');
-    const key = await C.unlockWithPassphrase(remote.header, pass);
+    const secret = $('#orsecret').value;
+    const key = rec ? await C.unlockWithRecovery(remote.header, secret, true) : await C.unlockWithPassphrase(remote.header, secret);
     const data = await C.open(key, remote.data);
     await store.saveVault(remote.header, remote.data);
     await store.setMeta({ version: remote.version, dirty: false, headerDirty: false, lastSync: new Date().toISOString() });
     S.header = remote.header;
-    S.sync.lastSync = new Date().toISOString(); S.sync.status = 'ok';
+    S.sync.member = true; S.sync.status = 'ok'; S.sync.lastSync = new Date().toISOString();
     store.persist();
+    if (rec) return askNewPassphrase(key, data);
     enterApp(key, data);
-    toast(`Downloaded ${data.holdings.length} holdings`);
+    toast('Your synced vault is open on this device');
   } catch (err) {
-    busy($('#srBtn'), false);
+    busy($('#orBtn'), false);
     gateErr(err.message);
   }
+}
+
+function inviteSheet() {
+  openSheet('Invite code', `<form id="ivform" class="sec" autocomplete="off">
+    <p>Signed in as <b>${esc(sync.account()?.email)}</b>. Tijori is invite-only; enter the code you were given. You only need it once.</p>
+    <div class="field"><label for="ivcode">Invite code</label><input type="text" id="ivcode" autocapitalize="characters" spellcheck="false" placeholder="XXXX-XXXX-XXXX" required></div>
+    <p class="errbox" id="ferr" hidden></p></form>`,
+  `<span class="grow"></span><button class="btn primary" type="submit" form="ivform" id="ivgo">Start syncing</button>`);
+  $('#ivform').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    busy($('#ivgo'), true, 'Checking…');
+    try {
+      await sync.redeemInvite($('#ivcode').value);
+      S.sync.member = true;
+      closeSheet();
+      syncNow({ loud: true });
+    } catch (err) { busy($('#ivgo'), false); $('#ferr').textContent = err.message; $('#ferr').hidden = false; }
+  });
 }
 
 function useRemoteVault() {
@@ -1203,7 +1174,7 @@ async function syncDeleteRemote() {
     await sync.removeRemote();
     await sync.signOut();
     await store.setMeta({ version: 0, dirty: true, headerDirty: false, lastSync: null });
-    S.sync = { status: 'idle', msg: '', lastSync: null, foreign: null };
+    S.sync = { status: 'idle', msg: '', lastSync: null, foreign: null, member: null };
     rerender();
     toast('Synced copy deleted. Your data is still on this device.');
   } catch (e) { toast(e.message); }
@@ -1258,10 +1229,17 @@ const ACTIONS = {
   'gate-back': () => renderGate('welcome'),
   'gate-recover': () => renderGate('recover'),
   'gate-unlock': () => renderGate('unlock'),
-  'gate-sync': () => renderGate('syncrestore'),
-  'sync-on': () => syncSignInSheet(),
+  google: async () => {
+    try { await saving; await sync.startGoogleSignIn(); }
+    catch (e) { gateErr(e.message); toast(e.message); }
+  },
+  'google-out': async () => { await sync.signOut(); renderGate('welcome'); },
+  'google-retry': () => onboardSignedIn(),
+  'remote-rec': async () => { renderGate('checking'); try { renderGate('openremote', { remote: await sync.pull(), rec: true }); } catch (e) { renderGate('offline', { msg: e.message }); } },
+  'remote-pass': () => onboardSignedIn(),
+  'sync-invite': () => inviteSheet(),
   'sync-now': () => syncNow({ loud: true }),
-  'sync-off': async () => { await sync.signOut(); await store.setMeta({ version: 0, dirty: true, headerDirty: false, lastSync: null }); S.sync = { status: 'idle', msg: '', lastSync: null, foreign: null }; rerender(); toast('Signed out of sync. Your data stays on this device.'); },
+  'sync-off': async () => { await sync.signOut(); await store.setMeta({ version: 0, dirty: true, headerDirty: false, lastSync: null }); S.sync = { status: 'idle', msg: '', lastSync: null, foreign: null, member: null }; rerender(); toast('Signed out of sync. Your data stays on this device.'); },
   'sync-delete': (el) => {
     if (el.dataset.confirm !== '1') { el.dataset.confirm = '1'; el.textContent = 'Tap again to delete'; return; }
     syncDeleteRemote();
@@ -1274,8 +1252,7 @@ const ACTIONS = {
   'gate-restore': () => { const f = $('#restoreFile'); f.onchange = () => f.files[0] && importFlow(f.files[0], true); f.click(); },
   'copy-recovery': () => copy(S._recovery),
   'copy-text': (el) => copy(el.dataset.text),
-  'gate-enter': () => (sync.configured() && S._pendingPass ? renderGate('syncsetup') : enterApp(S._pendingKey, S._pendingData)),
-  'gate-skip-sync': () => enterApp(S._pendingKey, S._pendingData),
+  'gate-enter': () => enterApp(S._pendingKey, S._pendingData),
   lock: () => lock(),
   mask: () => { S.masked = !S.masked; lsSet('tijori.masked', S.masked ? '1' : '0'); paintMask(); rerender(); },
   go: (el) => { S.view = el.dataset.v; render(); },
@@ -1331,7 +1308,7 @@ const ACTIONS = {
       await saving;
       await store.eraseVault();
       await sync.signOut();
-      S.sync = { status: 'idle', msg: '', lastSync: null, foreign: null };
+      S.sync = { status: 'idle', msg: '', lastSync: null, foreign: null, member: null };
       S.key = S.data = S.header = null;
       closeSheet();
       try { navigator.clearAppBadge?.(); } catch { /* */ }

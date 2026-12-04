@@ -1,9 +1,10 @@
-// Minimal Supabase client for encrypted sync: sign-in (GoTrue) and one table (PostgREST), with plain fetch.
-// No supabase-js, so no third-party code runs next to your decrypted data. Everything sent is ciphertext,
-// apart from the sign-in email and the derived sync password (see crypto.syncPassword).
+// Minimal Supabase client for encrypted sync: Google sign-in (GoTrue, PKCE) and one table (PostgREST), with plain fetch.
+// No supabase-js, so no third-party code runs next to your decrypted data. Everything uploaded is ciphertext.
+// Google decides *who* may download a vault; only the passphrase, which never leaves the device, can open it.
 import { SYNC } from './config.js';
 
 const LS = 'tijori.sync.session';
+const PKCE = 'tijori.sync.pkce';
 
 export class SyncError extends Error {
   constructor(msg, status = 0, code = '') { super(msg); this.status = status; this.code = code; }
@@ -61,31 +62,49 @@ async function accessToken() {
   }
 }
 
-/** Returns true if signed in, false if the account does not exist or the password is wrong. */
-export async function signIn(email, password) {
-  try {
-    setSession(await call('/auth/v1/token?grant_type=password', { method: 'POST', body: { email, password }, auth: false }));
-    return true;
-  } catch (e) {
-    if (e.status === 400 && /invalid/i.test(e.message)) return false;
-    throw e;
-  }
+const b64url = (bytes) => btoa(String.fromCharCode(...bytes)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+
+/** Leaves the page for Google. On return, call completeSignIn() before anything else. */
+export async function startGoogleSignIn(returnTo = location.origin + location.pathname) {
+  const verifier = b64url(crypto.getRandomValues(new Uint8Array(32)));
+  const challenge = b64url(new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(verifier))));
+  try { localStorage.setItem(PKCE, verifier); } catch { throw new SyncError('This browser blocks the storage Google sign-in needs (private mode?).'); }
+  const q = new URLSearchParams({ provider: 'google', redirect_to: returnTo, code_challenge: challenge, code_challenge_method: 's256' });
+  location.assign(`${SYNC.url}/auth/v1/authorize?${q}`);
 }
 
-/** New sync account. The server refuses it unless `invite` is a valid invite code (see the invite_codes migration). */
-export async function signUp(email, password, invite) {
-  const r = await call('/auth/v1/signup', { method: 'POST', body: { email, password, data: { invite: String(invite || '').trim() } }, auth: false });
-  if (!r?.access_token) throw new SyncError('The sync server wants to confirm this email first. Turn off email confirmations in Supabase Auth settings.');
-  setSession(r);
+/**
+ * Finishes a Google sign-in if the page was opened by the redirect (?code=… or ?error=…), then cleans the URL.
+ * Returns 'signed-in', an error message string, or null if this was an ordinary page load.
+ */
+export async function completeSignIn() {
+  const url = new URL(location.href);
+  const code = url.searchParams.get('code');
+  const error = url.searchParams.get('error_description') || url.searchParams.get('error');
+  if (!code && !error) return null;
+  history.replaceState(null, '', url.pathname + url.hash); // never leave the one-time code in history
+  if (error) return error.includes('Sign up with Google') ? error : `Google sign-in did not complete: ${error}`;
+  let verifier = null;
+  try { verifier = localStorage.getItem(PKCE); localStorage.removeItem(PKCE); } catch { /* */ }
+  if (!verifier) return 'Google sign-in expired. Please try again.';
+  try {
+    setSession(await call('/auth/v1/token?grant_type=pkce', { method: 'POST', body: { auth_code: code, code_verifier: verifier }, auth: false }));
+    return 'signed-in';
+  } catch (e) { return e.message; }
+}
+
+/** Has this account redeemed an invite code? Only members may store a vault. */
+export const isMember = async () => Boolean(await call('/rest/v1/rpc/is_member', { method: 'POST', body: {} }));
+
+export async function redeemInvite(code) {
+  try { return Boolean(await call('/rest/v1/rpc/redeem_invite', { method: 'POST', body: { code: String(code || '').trim() } })); }
+  catch (e) { throw new SyncError(/not valid|used up/i.test(e.message) ? 'That invite code is not valid or has been used up.' : e.message, e.status, e.code); }
 }
 
 export async function signOut() {
   try { if (signedIn()) await call('/auth/v1/logout?scope=local', { method: 'POST' }); } catch { /* still forget it locally */ }
   setSession(null);
 }
-
-/** Used when the vault passphrase changes, so the sync sign-in follows it. */
-export const changePassword = (password) => call('/auth/v1/user', { method: 'PUT', body: { password } });
 
 /** The stored vault row, or null if this account has none yet. */
 export async function pull() {

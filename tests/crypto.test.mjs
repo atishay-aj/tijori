@@ -69,13 +69,3 @@ test('passphrase strength', () => {
   assert.ok(C.passphraseStrength('mango river tiger lamp').score >= 2);
 });
 
-test('sync password: stable per email+passphrase, case-insensitive email, unrelated to the vault key', async () => {
-  const a = await C.syncPassword('mango river tiger lamp', 'Me@Example.com ', 2000);
-  const b = await C.syncPassword('mango river tiger lamp', 'me@example.com', 2000);
-  const c = await C.syncPassword('mango river tiger lamp', 'other@example.com', 2000);
-  const d = await C.syncPassword('mango river tiger lamb', 'me@example.com', 2000);
-  assert.match(a, /^[0-9a-f]{64}$/);
-  assert.equal(a, b);
-  assert.notEqual(a, c);
-  assert.notEqual(a, d);
-});

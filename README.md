@@ -29,18 +29,21 @@ the data cannot be recovered by anyone. That's the point.
 
 ## Encrypted sync (Supabase)
 
-Turn sync on right after creating your vault (the optional step after the recovery key), or later in Settings → **Sync →
-Turn on**. Either way you give an email and your invite code; the passphrase is the one you already chose. On another
-device choose **"Already using Tijori with sync on? Restore it here"** on the first screen and sign in with the same email
-and passphrase. The vault downloads and opens.
+Choose **Continue with Google** on the first screen (or Settings → Sync → Sign in for a vault you already made on this
+device). The first time, you enter your invite code. Then:
+- **no synced vault yet:** choose a passphrase and a new vault is created and uploaded;
+- **already synced from another device:** enter your passphrase and it downloads and opens.
 
-**What Supabase sees:** your email, when you last saved, and the size of an encrypted blob. Never anything you entered.
+After that, everyday unlocking is just the passphrase and works offline. Google is needed again only on a new device or
+after signing out. "Use on this device only" skips sync entirely.
+
+**What Supabase sees:** your Google email, when you last saved, and the size of an encrypted blob. Never anything you entered.
 The row is the same `header` + `data` ciphertext that sits in IndexedDB.
 
-**One secret, two uses, kept apart.** The sync sign-in password is derived from your passphrase
-(`PBKDF2-SHA256(passphrase, "tijori-sync-auth:v1:" + email, 600k)` → SHA-256). It's a different value from the vault key, so
-holding it lets someone download the ciphertext but not open it. Changing your passphrase updates the sync sign-in too
-(you need to be online for that step).
+**Two separate locks.** Google decides *who may download* a vault: only someone signed in to that Google account
+(including its 2-step verification) can fetch it. The passphrase decides *who can open* it, and it never leaves the
+device. So knowing someone's passphrase is not enough to reach their vault, even if two people happen to choose the same
+one. Sign-in uses the OAuth PKCE flow, and the one-time code is removed from the address bar and never cached.
 
 **How devices stay in step:**
 - The app syncs when you open it, 1.5 s after each change, every 5 minutes while open, and when you come back online.
@@ -62,10 +65,10 @@ Supabase's security advisor reports no issues.
 
 **Your project:** the Supabase project whose address is in `js/config.js` (free plan). The database password is only needed for schema changes, and you can reset it in the dashboard.
 
-**Invite-only sign-up.** Creating a sync account needs an invite code. Supabase Auth checks it in a "before user
-created" hook (`supabase/migrations/20261205120000_invite_codes.sql`), so without a valid code no account can exist.
-Codes are stored only as SHA-256 hashes in a `private` schema that the public API can't reach. Case, spaces and dashes
-don't matter. Signing in to an existing account never needs a code.
+**Invite-only.** Accounts can only be created through Google (a "before user created" hook refuses everything else),
+and a Google account can store a vault only after redeeming an invite code once (`private.members`, enforced by
+row-level security; see `supabase/migrations/20261206090000_google_members.sql`). Codes are stored only as SHA-256 hashes
+in a `private` schema the public API can't reach. Case, spaces and dashes don't matter.
 
 Manage codes in the Supabase dashboard → SQL Editor:
 
@@ -76,13 +79,15 @@ select private.add_invite('Rahul', 'PICK-ANY-CODE', uses => 1, valid_for => '7 d
 select label, uses_left, used_count, expires_at, active from private.invite_codes;
 -- stop a code working (existing accounts are unaffected)
 update private.invite_codes set active = false where label = 'family';
+-- who has joined, and with which code
+select * from private.member_list;
 ```
 
 People who join get their own private vault. Even as the project owner you see only their email and ciphertext.
 
 **Limits:**
-- Forgot passphrase *and* lost every device? The sync sign-in needs the passphrase, so use the recovery key on an
-  encrypted backup file instead. This is another reason to keep one.
+- Forgot your passphrase *and* lost every device? Sign in with Google on a new device and choose "Forgot passphrase? Use
+  recovery key". Without the passphrase or the recovery key nobody can open the vault, including you.
 - Free projects pause after a week without any activity. `.github/workflows/keep-alive.yml` pings once a day once this is
   on GitHub. A paused project loses nothing; restore it from the dashboard.
 - Removing sync entirely: Settings → Delete synced copy (the row), then delete the user under Authentication → Users.

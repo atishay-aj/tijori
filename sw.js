@@ -1,5 +1,5 @@
 // Offline shell. Caches only the app's own code, fonts and icons; your data lives encrypted in IndexedDB, never here.
-const VERSION = 'tijori-v7';
+const VERSION = 'tijori-v8';
 const SHELL = [
   './', 'index.html', 'manifest.webmanifest', 'css/app.css', 'css/fonts.css',
   'js/app.js', 'js/crypto.js', 'js/sync.js', 'js/merge.js', 'js/config.js', 'js/store.js', 'js/calc.js', 'js/types.js',
@@ -26,7 +26,7 @@ self.addEventListener('fetch', (e) => {
     const cache = await caches.open(VERSION);
     try {
       const res = await fetch(e.request, { cache: 'no-cache' });
-      if (res.ok) cache.put(e.request, res.clone());
+      if (res.ok && !url.search) cache.put(e.request, res.clone()); // never store ?code=… sign-in URLs
       return res;
     } catch {
       return (await cache.match(e.request, { ignoreSearch: true }))
