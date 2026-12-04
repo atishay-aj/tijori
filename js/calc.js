@@ -1,0 +1,281 @@
+// Pure portfolio maths, dates and reminders. No DOM, so it runs in Node tests too.
+// Dates are 'YYYY-MM-DD' strings throughout; arithmetic happens in UTC so time zones never shift a day.
+
+const DAY = 86400000;
+export const toD = (s) => { const [y, m, d] = s.split('-').map(Number); return new Date(Date.UTC(y, m - 1, d)); };
+export const iso = (d) => d.toISOString().slice(0, 10);
+export const todayISO = (now = new Date()) =>
+  `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+export const days = (a, b) => Math.round((toD(b) - toD(a)) / DAY); // b - a
+export const addDays = (s, n) => iso(new Date(toD(s).getTime() + n * DAY));
+export function addMonths(s, n) {
+  const d = toD(s);
+  const day = d.getUTCDate();
+  const t = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + n, 1));
+  const last = new Date(Date.UTC(t.getUTCFullYear(), t.getUTCMonth() + 1, 0)).getUTCDate();
+  t.setUTCDate(Math.min(day, last));
+  return iso(t);
+}
+export const addYears = (s, n) => addMonths(s, 12 * n);
+const years = (a, b) => Math.max(0, days(a, b)) / 365;
+const num = (v) => (v === '' || v == null || Number.isNaN(+v) ? 0 : +v);
+const validDate = (s) => typeof s === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(s);
+
+/* ---------- per-instrument maths (Indian conventions) ---------- */
+
+/** Bank FD. Cumulative FDs compound quarterly; under 6 months banks pay simple interest. Payout FDs stay at principal. */
+export function fd(h, asOf) {
+  const P = num(h.principal), r = num(h.rate) / 100;
+  const start = h.startDate, end = h.maturityDate;
+  if (!P || !validDate(start) || !validDate(end)) return { value: P, invested: P };
+  const tenure = years(start, end);
+  const grow = (t) => (h.payout && h.payout !== 'cumulative') ? P
+    : tenure < 0.5 ? P * (1 + r * t) : P * Math.pow(1 + r / 4, 4 * t);
+  const t = Math.min(years(start, asOf), tenure);
+  return { value: grow(t), invested: P, maturityDate: end, maturityValue: grow(tenure), matured: asOf >= end };
+}
+
+/** Recurring deposit: monthly instalments, each compounded quarterly until maturity (standard bank formula). */
+export function rd(h, asOf) {
+  const R = num(h.installment), r = num(h.rate) / 100, N = Math.round(num(h.months));
+  if (!R || !N || !validDate(h.startDate)) return { value: 0, invested: 0 };
+  const end = addMonths(h.startDate, N);
+  const at = asOf < end ? asOf : end;
+  let paid = 0, value = 0;
+  for (let i = 0; i < N; i++) {
+    const due = addMonths(h.startDate, i);
+    if (due > at) break;
+    paid++;
+    value += R * Math.pow(1 + r / 4, 4 * years(due, at));
+  }
+  let maturityValue = 0;
+  for (let m = 1; m <= N; m++) maturityValue += R * Math.pow(1 + r / 4, m / 3);
+  return { value, invested: R * paid, maturityDate: end, maturityValue, matured: asOf >= end, paid, total: N };
+}
+
+/** NSC VIII: 5 years, compounded yearly, paid at maturity. */
+export function nsc(h, asOf) {
+  const P = num(h.amount), r = num(h.rate) / 100;
+  if (!P || !validDate(h.purchaseDate)) return { value: P, invested: P };
+  const end = addYears(h.purchaseDate, 5);
+  const t = Math.min(years(h.purchaseDate, asOf), 5);
+  return { value: P * Math.pow(1 + r, t), invested: P, maturityDate: end, maturityValue: P * Math.pow(1 + r, 5), matured: asOf >= end };
+}
+
+/** PPF matures 15 full financial years after the end of the FY in which it was opened. */
+export function ppfMaturity(openDate) {
+  if (!validDate(openDate)) return null;
+  const [y, m] = openDate.split('-').map(Number);
+  const fyEnd = m >= 4 ? y + 1 : y;
+  return `${fyEnd + 15}-04-01`;
+}
+export function ppf(h, asOf) {
+  const bal = num(h.balance);
+  const maturityDate = ppfMaturity(h.openDate);
+  return { value: bal, invested: num(h.invested) || bal, maturityDate, matured: maturityDate ? asOf >= maturityDate : false };
+}
+
+/** Sovereign Gold Bond: value = grams x today's gold price; 2.5% a year on the issue price, paid half-yearly; 8-year term, exit allowed from year 5. */
+export function sgb(h, asOf, ctx = {}) {
+  const g = num(h.grams), issue = num(h.issuePrice);
+  const price = num(ctx.goldPrice) || issue;
+  const out = { value: g * price, invested: g * issue, priced: !!num(ctx.goldPrice) };
+  if (validDate(h.issueDate)) {
+    out.maturityDate = addYears(h.issueDate, 8);
+    out.exitFrom = addYears(h.issueDate, 5);
+    out.coupon = (g * issue * num(h.couponRate || 2.5)) / 200;
+    out.matured = asOf >= out.maturityDate;
+  }
+  return out;
+}
+
+export function mf(h) {
+  const units = num(h.units), nav = num(h.nav);
+  return { value: units * nav, invested: num(h.invested) || units * nav };
+}
+
+export function valueOf(h, asOf, ctx) {
+  switch (h.type) {
+    case 'fd': return fd(h, asOf);
+    case 'rd': return rd(h, asOf);
+    case 'nsc': return nsc(h, asOf);
+    case 'ppf': return ppf(h, asOf);
+    case 'sgb': return sgb(h, asOf, ctx);
+    case 'mf': return mf(h);
+    case 'bank': return { value: num(h.balance), invested: num(h.balance) };
+    case 'epf': return { value: num(h.balance), invested: num(h.balance) };
+    default: return { value: num(h.value), invested: num(h.invested) || num(h.value) };
+  }
+}
+
+export function summarize(holdings, asOf, ctx) {
+  const rows = holdings.map((h) => ({ h, ...valueOf(h, asOf, ctx) }));
+  const total = rows.reduce((s, r) => s + r.value, 0);
+  const invested = rows.reduce((s, r) => s + r.invested, 0);
+  const group = (keyFn) => {
+    const m = new Map();
+    for (const r of rows) {
+      const k = keyFn(r.h) || '—';
+      const g = m.get(k) || { key: k, value: 0, count: 0 };
+      g.value += r.value; g.count++;
+      m.set(k, g);
+    }
+    return [...m.values()].sort((a, b) => b.value - a.value);
+  };
+  return {
+    rows, total, invested, gain: total - invested,
+    byType: group((h) => h.type),
+    byInstitution: group((h) => (h.institution || '').trim()),
+    byOwner: group((h) => (h.owner || '').trim() || 'Self'),
+  };
+}
+
+/* ---------- reminders ---------- */
+
+// lead = days ahead a reminder counts as "due" (shown at top, badged and notified)
+const LEAD = { maturity: 14, deposit: 21, installment: 2, sip: 2, coupon: 3, exit: 30, stale: 0, backup: 0, custom: 1 };
+const STALE_DAYS = { bank: 45, mf: 45, epf: 400, ppf: 400, other: 120 };
+
+function monthlyDates(anchor, from, to, endBefore) {
+  const out = [];
+  if (!validDate(anchor)) return out;
+  let i = Math.max(0, Math.floor(days(anchor, from) / 31) - 1);
+  for (let guard = 0; guard < 600; guard++, i++) {
+    const d = addMonths(anchor, i);
+    if (d > to || (endBefore && d >= endBefore)) break;
+    if (d >= from) out.push(d);
+  }
+  return out;
+}
+
+/**
+ * Every reminder that falls in [from, to]. Each has a stable key per occurrence so "done" can be remembered.
+ * data: { holdings, reminders (custom), done: {key: date}, settings, lastBackup }
+ */
+export function reminders(data, today, { from = addDays(today, -60), to = addDays(today, 400) } = {}) {
+  const out = [];
+  const ctx = data.settings || {};
+  const push = (r) => { if (r.date >= from && r.date <= to) out.push({ lead: LEAD[r.kind] ?? 1, ...r }); };
+  const label = (h) => [h.institution, h.name].filter(Boolean).join(' · ');
+
+  for (const h of data.holdings || []) {
+    const v = valueOf(h, today, ctx);
+    const base = { holdingId: h.id, sub: label(h), owner: h.owner };
+    const T = { fd: 'FD', rd: 'RD', nsc: 'NSC', ppf: 'PPF', sgb: 'Gold bond' }[h.type];
+    if (v.maturityDate && ['fd', 'rd', 'nsc', 'ppf', 'sgb'].includes(h.type)) {
+      push({ ...base, key: `${h.id}:mat:${v.maturityDate}`, kind: 'maturity', date: v.maturityDate,
+        title: `${T} matures${h.type === 'fd' && h.autoRenew ? ' (auto-renews)' : ''}`, amount: v.maturityValue ?? v.value });
+    }
+    if (h.type === 'rd') {
+      const end = v.maturityDate;
+      for (const d of monthlyDates(h.startDate, today > from ? addDays(today, -40) : from, to, end)) {
+        push({ ...base, key: `${h.id}:inst:${d}`, kind: 'installment', date: d, title: 'RD instalment', amount: +h.installment, auto: !!h.autoDebit });
+      }
+    }
+    if (h.type === 'mf' && +h.sipAmount > 0 && +h.sipDay >= 1) {
+      const anchor = `${today.slice(0, 8)}${String(Math.min(28, +h.sipDay)).padStart(2, '0')}`;
+      for (const d of monthlyDates(anchor, addDays(today, -40), to)) {
+        push({ ...base, key: `${h.id}:sip:${d}`, kind: 'sip', date: d, title: 'SIP debit — keep balance ready', amount: +h.sipAmount, auto: true });
+      }
+    }
+    if (h.type === 'ppf' && v.maturityDate) {
+      for (let y = +today.slice(0, 4) - 1; y <= +to.slice(0, 4); y++) {
+        const d = `${y}-03-31`;
+        if (d < v.maturityDate) push({ ...base, key: `${h.id}:ppfdep:${y}`, kind: 'deposit', date: d,
+          title: 'PPF yearly deposit (min ₹500; deposit by the 5th to earn that month’s interest)', amount: +h.yearly || 0 });
+      }
+    }
+    if (h.type === 'sgb' && validDate(h.issueDate)) {
+      for (let k = 1; k <= 16; k++) {
+        const d = addMonths(h.issueDate, 6 * k);
+        push({ ...base, key: `${h.id}:cpn:${d}`, kind: 'coupon', date: d, title: k === 16 ? 'Gold bond final interest' : 'Gold bond interest credit', amount: v.coupon, info: true });
+        if (k >= 10 && k < 16) push({ ...base, key: `${h.id}:exit:${d}`, kind: 'exit', date: d, title: 'Gold bond early-exit window (redeem on this interest date if you want out)', info: true });
+      }
+    }
+    const stale = STALE_DAYS[h.type];
+    const asOf = h.asOf || h.updatedAt?.slice(0, 10);
+    if (stale && asOf && validDate(asOf)) {
+      const d = addDays(asOf, stale);
+      if (d <= addDays(today, 7)) push({ ...base, key: `${h.id}:stale:${asOf}`, kind: 'stale', date: d < from ? today : d,
+        title: `Update ${h.type === 'mf' ? 'units & NAV' : 'balance'} (last set ${fmtDate(asOf)})` });
+    }
+  }
+
+  for (const r of data.reminders || []) {
+    if (!validDate(r.date)) continue;
+    const step = { monthly: 1, quarterly: 3, halfyearly: 6, yearly: 12 }[r.repeat];
+    if (!step) { push({ key: `c:${r.id}:${r.date}`, kind: 'custom', customId: r.id, date: r.date, title: r.title, sub: r.note, amount: +r.amount || 0, lead: r.lead ?? 1 }); continue; }
+    for (let i = 0, guard = 0; guard < 400; i++, guard++) {
+      const d = addMonths(r.date, step * i);
+      if (d > to || (r.until && d > r.until)) break;
+      push({ key: `c:${r.id}:${d}`, kind: 'custom', customId: r.id, date: d, title: r.title, sub: r.note, amount: +r.amount || 0, lead: r.lead ?? 1 });
+    }
+  }
+
+  if ((data.holdings || []).length) {
+    const last = data.lastBackup || data.createdAt?.slice(0, 10) || today;
+    const d = addDays(last, 30);
+    push({ key: `backup:${last}`, kind: 'backup', date: d < from ? today : d, title: 'Save an encrypted backup of your vault' });
+  }
+
+  const done = data.done || {};
+  return out
+    .map((r) => ({ ...r, done: !!done[r.key], inDays: days(today, r.date) }))
+    .sort((a, b) => a.date.localeCompare(b.date) || a.title.localeCompare(b.title));
+}
+
+/** Split into the lists the Reminders screen shows. Past info-only items (coupons) drop off by themselves. */
+export function bucket(list, today) {
+  const open = list.filter((r) => !r.done);
+  return {
+    overdue: open.filter((r) => r.date < today && !r.info && !(r.auto && r.inDays < -3)),
+    due: open.filter((r) => r.date >= today && r.inDays <= r.lead),
+    soon: open.filter((r) => r.inDays > r.lead && r.inDays <= 60),
+    later: open.filter((r) => r.inDays > 60),
+  };
+}
+
+/* ---------- calendar export ---------- */
+
+const icsEsc = (s) => String(s).replace(/[\\;,]/g, (c) => '\\' + c).replace(/\n/g, '\\n');
+const fold = (line) => line.length <= 74 ? line : line.match(/.{1,74}/g).join('\r\n ');
+
+/** All-day events with an alarm the day before. `privateTitles` keeps details out of the calendar provider. */
+export function toICS(list, { privateTitles = true, fmt = (n) => String(Math.round(n)), stamp = new Date() } = {}) {
+  const dt = stamp.toISOString().replace(/[-:]/g, '').replace(/\.\d+/, '');
+  const lines = ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//Tijori//Reminders//EN', 'CALSCALE:GREGORIAN', 'X-WR-CALNAME:Tijori'];
+  for (const r of list) {
+    const d = r.date.replace(/-/g, '');
+    const next = addDays(r.date, 1).replace(/-/g, '');
+    const title = privateTitles ? 'Tijori: money reminder' : `${r.title}${r.amount ? ' — ₹' + fmt(r.amount) : ''}`;
+    lines.push('BEGIN:VEVENT', `UID:${r.key.replace(/[^\w:.-]/g, '')}@tijori.local`, `DTSTAMP:${dt}`,
+      `DTSTART;VALUE=DATE:${d}`, `DTEND;VALUE=DATE:${next}`, fold(`SUMMARY:${icsEsc(title)}`));
+    if (!privateTitles && r.sub) lines.push(fold(`DESCRIPTION:${icsEsc(r.sub)}`));
+    lines.push('BEGIN:VALARM', 'ACTION:DISPLAY', `DESCRIPTION:${icsEsc(title)}`, 'TRIGGER:-PT15H', 'END:VALARM', 'END:VEVENT');
+  }
+  lines.push('END:VCALENDAR');
+  return lines.join('\r\n') + '\r\n';
+}
+
+/* ---------- formatting ---------- */
+
+const inr = new Intl.NumberFormat('en-IN', { maximumFractionDigits: 0 });
+export const fmtINR = (n) => '₹' + inr.format(Math.round(n || 0));
+export function fmtShort(n) {
+  const a = Math.abs(n || 0), s = n < 0 ? '−' : '';
+  if (a >= 1e7) return `${s}₹${(a / 1e7).toFixed(a >= 1e9 ? 0 : 2)}Cr`;
+  if (a >= 1e5) return `${s}₹${(a / 1e5).toFixed(a >= 1e7 ? 1 : 2)}L`;
+  if (a >= 1e3) return `${s}₹${(a / 1e3).toFixed(1)}K`;
+  return `${s}₹${Math.round(a)}`;
+}
+const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+export const fmtDate = (s) => (validDate(s) ? `${+s.slice(8)} ${MON[+s.slice(5, 7) - 1]} ${s.slice(0, 4)}` : '');
+export const monShort = (s) => MON[+s.slice(5, 7) - 1];
+export function fmtIn(n) {
+  if (n === 0) return 'today';
+  if (n === 1) return 'tomorrow';
+  if (n === -1) return 'yesterday';
+  const a = Math.abs(n);
+  const t = a < 60 ? `${a} days` : a < 730 ? `${Math.round(a / 30.4)} months` : `${(a / 365).toFixed(1)} years`;
+  return n > 0 ? `in ${t}` : `${t} ago`;
+}

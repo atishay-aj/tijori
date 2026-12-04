@@ -1,0 +1,11 @@
+{
+  "name": "tijori",
+  "private": true,
+  "type": "module",
+  "description": "Private, encrypted, offline vault (PWA). No dependencies.",
+  "scripts": {
+    "test": "node --test tests/*.test.mjs",
+    "start": "python3 -m http.server 8080"
+  },
+  "license": "SEE LICENSE IN LICENSE"
+}

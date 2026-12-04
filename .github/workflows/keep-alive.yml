@@ -1,0 +1,22 @@
+name: Keep Supabase awake
+
+# Supabase pauses free projects after about a week without activity. Your vault is safe while paused,
+# but sync stops until you restore the project, so this makes one harmless request a day.
+# It reads nothing: signed-out requests are refused by the database, which still counts as activity.
+on:
+  schedule:
+    - cron: '30 3 * * *' # 09:00 IST
+  workflow_dispatch:
+
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - name: Ping the sync API
+        run: |
+          URL=$(grep -o "https://[a-z0-9]*\.supabase\.co" js/config.js)
+          KEY=$(grep -o "sb_publishable_[A-Za-z0-9_-]*" js/config.js)
+          code=$(curl -s -o /dev/null -w '%{http_code}' "$URL/rest/v1/vaults?select=version&limit=1" -H "apikey: $KEY")
+          echo "Supabase answered HTTP $code (401 is expected: the table refuses signed-out reads)"
+          test "$code" = 401

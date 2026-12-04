@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<!-- Nothing but this site's own files may load. Outside calls: your own Supabase project (encrypted sync: ciphertext only) and the optional NAV lookup. -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self' https://api.mfapi.in https://jpkedqifypuuidkfqeir.supabase.co; worker-src 'self'; manifest-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="no-referrer">
+<meta name="robots" content="noindex, nofollow">
+<meta name="theme-color" content="#101820" media="(prefers-color-scheme: dark)">
+<meta name="theme-color" content="#FFFFFF" media="(prefers-color-scheme: light)">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="apple-mobile-web-app-title" content="Tijori">
+<meta name="description" content="A private, encrypted vault.">
+<title>Tijori</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icons/icon-180.png">
+<link rel="stylesheet" href="css/fonts.css">
+<link rel="stylesheet" href="css/app.css">
+<script type="module" src="js/app.js"></script>
+</head>
+<body class="locked">
+<header class="top">
+  <div class="top-inner">
+    <div class="brand"><img class="mark" src="icons/icon.svg" alt=""><span>Tijori</span></div>
+    <div class="tools">
+      <button type="button" class="iconbtn" data-act="mask" id="maskBtn" aria-label="Hide amounts" title="Hide amounts"></button>
+      <button type="button" class="iconbtn" data-act="lock" aria-label="Lock now" title="Lock now"></button>
+    </div>
+  </div>
+</header>
+
+<main id="main">
+  <div class="gate"><div class="card"><p class="lead">Loading…</p></div></div>
+</main>
+
+<button type="button" class="fab" data-act="add" id="fab" hidden></button>
+
+<nav class="bnav" id="tabs" aria-label="Views">
+  <button type="button" class="tab" data-view="home"></button>
+  <button type="button" class="tab" data-view="holdings"></button>
+  <button type="button" class="tab" data-view="reminders"></button>
+  <button type="button" class="tab" data-view="settings"></button>
+</nav>
+
+<dialog class="sheet" id="sheet" aria-labelledby="sheetTitle"></dialog>
+<div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
+<noscript><p style="padding:16px">Tijori needs JavaScript to decrypt your data on this device.</p></noscript>
+</body>
+</html>
