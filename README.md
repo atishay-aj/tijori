@@ -14,7 +14,7 @@ There is no tracking.
 | Your data | The whole vault is one JSON document, sealed with AES-256-GCM, a fresh 96-bit nonce on every save, and authenticated, so tampering is detected. |
 | Storage | IndexedDB holds two records: the header (salts, nonces, wrapped keys) and the ciphertext. Everything you enter is inside the ciphertext. |
 | In memory | While unlocked, the data key is a non-extractable WebCrypto key. Locking drops it and clears the page. |
-| Network | Content-Security-Policy allows only the app's own files, your Supabase project and the opt-in NAV lookup. Fonts are bundled, so there are no Google Fonts or CDN requests. |
+| Network | Content-Security-Policy allows only the app's own files, your Supabase project and one optional, off-by-default price lookup. Fonts are bundled, so there are no Google Fonts or CDN requests. |
 | Sync | The server stores exactly what the browser stores: header + ciphertext. Your passphrase, data key and decrypted data never leave the device. |
 | Code | Plain JavaScript with zero dependencies, so there are no third-party packages that could be compromised. |
 
