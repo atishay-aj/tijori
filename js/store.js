@@ -7,7 +7,12 @@ function db() {
   dbp ??= new Promise((resolve, reject) => {
     const req = indexedDB.open(DB, 1);
     req.onupgradeneeded = () => req.result.createObjectStore(STORE);
-    req.onsuccess = () => resolve(req.result);
+    req.onsuccess = () => {
+      const d = req.result;
+      // let another tab upgrade or delete the database instead of blocking it forever
+      d.onversionchange = () => { d.close(); dbp = null; };
+      resolve(d);
+    };
     req.onerror = () => reject(req.error);
   });
   return dbp;
