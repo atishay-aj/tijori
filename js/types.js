@@ -68,8 +68,10 @@ export const TYPES = {
       { k: 'institution', label: 'Held with', kind: 'text', def: 'EPFO' },
       { k: 'name', label: 'Employer / label', kind: 'text', ph: 'Current employer' },
       { k: 'balance', label: 'Balance (employee + employer)', kind: 'money', req: true },
-      { k: 'monthly', label: 'Monthly contribution (both shares)', kind: 'money' },
-      asOf, owner, notes,
+      asOf,
+      { k: 'monthly', label: 'Monthly contribution (both shares)', kind: 'money', hint: 'Each month’s credit after the balance date is added for you.' },
+      { k: 'creditDay', label: 'Credited around day', kind: 'num', min: 1, max: 31, def: '15', hint: 'Employers deposit by the 15th of the next month.' },
+      owner, notes,
     ],
   },
   ppf: {

@@ -512,9 +512,9 @@ function metaOf(h, v, t, withInst) {
     case 'ppf': if (+h.siAmount) bits.push(`${S.masked ? '₹•••' : fmtINR(+h.siAmount)}/mo on the ${ordinal(+h.siDay || 1)}`); if (v.siSince) bits.push(`incl. ${S.masked ? '₹•••' : fmtINR(v.siSince)} added since ${fmtDate(h.asOf)}`); bits.push(`matures ${fmtDate(v.maturityDate)}`); break;
     case 'nsc': bits.push(`${h.rate}%`, v.matured ? 'matured' : `matures ${fmtDate(v.maturityDate)}`); break;
     case 'sgb': bits.push(`${h.grams} g`, v.matured ? 'matured' : `matures ${fmtDate(v.maturityDate)}`); break;
-    case 'epf': if (+h.monthly) bits.push(`${S.masked ? '•••' : fmtShort(+h.monthly)}/mo`); break;
+    case 'epf': if (+h.monthly) bits.push(`${S.masked ? '₹•••' : fmtINR(+h.monthly)}/mo`); if (v.contribSince) bits.push(`incl. ${S.masked ? '₹•••' : fmtINR(v.contribSince)} credited since ${fmtDate(h.asOf)}`); break;
   }
-  if (h.asOf && ['bank', 'mf', 'epf', 'ppf', 'other'].includes(h.type) && !v.siSince && !v.sipSince) bits.push(`as of ${fmtDate(h.asOf)}`);
+  if (h.asOf && ['bank', 'mf', 'epf', 'ppf', 'other'].includes(h.type) && !v.siSince && !v.sipSince && !v.contribSince) bits.push(`as of ${fmtDate(h.asOf)}`);
   if (S.owner === 'all' && owners().length > 1) bits.push(esc((h.owner || '').trim() || 'Self'));
   return bits.join(', ');
 }

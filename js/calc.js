@@ -165,6 +165,19 @@ export function savings(h, asOf) {
   return { value: bal + accrued, invested: bal, accrued, accruedFrom: from, yearly: bal * r };
 }
 
+/** EPF: balance, plus each monthly contribution credited after the balance date (interest is credited yearly). */
+export function epf(h, asOf) {
+  const bal = num(h.balance);
+  const out = { value: bal, invested: bal };
+  const m = num(h.monthly);
+  if (m > 0 && asOf && validDate(h.asOf)) {
+    out.contribSince = siDates(+h.creditDay || 15, h.asOf, asOf).length * m;
+    out.value += out.contribSince;
+    out.invested += out.contribSince;
+  }
+  return out;
+}
+
 export function mf(h, asOf) {
   const units = num(h.units), nav = num(h.nav);
   const out = { value: units * nav, invested: num(h.invested) || units * nav };
@@ -187,7 +200,7 @@ export function valueOf(h, asOf, ctx) {
     case 'sgb': return sgb(h, asOf, ctx);
     case 'mf': return mf(h, asOf);
     case 'bank': return savings(h, asOf);
-    case 'epf': return { value: num(h.balance), invested: num(h.balance) };
+    case 'epf': return epf(h, asOf);
     default: return { value: num(h.value), invested: num(h.invested) || num(h.value) };
   }
 }

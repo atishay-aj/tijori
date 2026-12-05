@@ -229,3 +229,13 @@ test('SIP: calendar debit on the SIP day, and instalments since the last update 
   const rem = K.reminders({ holdings: [h], createdAt: '2026-12-01T00:00:00Z' }, '2026-12-05');
   assert.ok(rem.some((r) => r.kind === 'sip' && r.date === '2026-12-29'));
 });
+
+test('EPF: monthly contributions credited after the balance date are added', () => {
+  const h = { type: 'epf', institution: 'EPFO', balance: 400000, monthly: 9000, creditDay: 15, asOf: '2026-09-01' };
+  const v = K.epf(h, '2026-12-05');
+  assert.equal(v.contribSince, 3 * 9000, '15 Sep, 15 Oct, 15 Nov');
+  assert.equal(v.value, 427000);
+  assert.equal(K.valueOf(h, '2026-12-05', {}).value, 427000);
+  assert.equal(K.epf({ ...h, creditDay: '' }, '2026-12-05').contribSince, 27000, 'defaults to the 15th');
+  assert.equal(K.epf({ ...h, monthly: '' }, '2026-12-05').value, 400000);
+});
