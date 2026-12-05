@@ -239,3 +239,16 @@ test('EPF: monthly contributions credited after the balance date are added', () 
   assert.equal(K.epf({ ...h, creditDay: '' }, '2026-12-05').contribSince, 27000, 'defaults to the 15th');
   assert.equal(K.epf({ ...h, monthly: '' }, '2026-12-05').value, 400000);
 });
+
+test('FD interest method: actual days each quarter with leap years (HDFC) vs rate ÷ 4 (others)', () => {
+  assert.equal(K.yearFraction('2027-01-01', '2028-01-01'), 1);
+  assert.equal(K.yearFraction('2028-01-01', '2029-01-01'), 1, 'a leap year is still one year');
+  near(K.yearFraction('2027-12-01', '2028-02-01'), 31 / 365 + 31 / 366, 1e-12);
+  const fd = { principal: 40000, rate: 7, startDate: '2027-01-10', maturityDate: '2028-07-25', payout: 'cumulative' };
+  near(K.fd({ ...fd, institution: 'HDFC Bank' }, '2027-11-01').value, 42308.7648, 0.001, 'HDFC picked automatically');
+  near(K.fd({ ...fd, institution: 'HDFC Bank' }, '2029-01-01').maturityValue, 44506.8616, 0.001, 'spans the 2028 leap year');
+  near(K.fd({ ...fd, institution: 'Bank A', method: 'days' }, '2029-01-01').maturityValue, 44506.8616, 0.001, 'chosen by hand');
+  const rate = K.fd({ ...fd, institution: 'Bank A' }, '2029-01-01').maturityValue;
+  near(rate, 40000 * Math.pow(1 + 0.07 / 4, 6) * (1 + 0.07 * 15 / 365), 0.001, 'others: rate ÷ 4, then simple days');
+  near(K.fd({ ...fd, institution: 'HDFC Bank', method: 'rate' }, '2029-01-01').maturityValue, rate, 0.001, 'a manual choice wins');
+});

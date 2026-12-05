@@ -28,12 +28,33 @@ const validDate = (s) => typeof s === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(s);
  * The way Indian banks grow a deposit: interest is added to the balance every `months` counted from the start date,
  * and the days since the last addition earn simple interest (actual/365). Matches bank calculators to the rupee.
  */
-export function bankGrowth(P, r, start, at, months) {
+export function bankGrowth(P, r, start, at, months, method = 'rate') {
   let k = 0;
   while (addMonths(start, (k + 1) * months) <= at && k < 2000) k++;
   const lastStep = addMonths(start, k * months);
+  if (method === 'days') {
+    // Each period earns interest for its actual days, each day counted against its own year (366 in a leap year).
+    // This is how HDFC Bank computes deposits.
+    let bal = P;
+    for (let i = 0; i < k; i++) bal *= 1 + r * yearFraction(addMonths(start, i * months), addMonths(start, (i + 1) * months));
+    return bal * (1 + r * yearFraction(lastStep, at));
+  }
   return P * Math.pow(1 + (r * months) / 12, k) * (1 + (r * Math.max(0, days(lastStep, at))) / 365);
 }
+
+/** Years between two dates, actual/actual: days in a leap year count as 1/366. */
+export function yearFraction(a, b) {
+  let f = 0;
+  for (let d = a; d < b;) {
+    const y = +d.slice(0, 4), next = `${y + 1}-01-01`, e = b < next ? b : next;
+    f += days(d, e) / ((y % 4 === 0 && y % 100 !== 0) || y % 400 === 0 ? 366 : 365);
+    d = e;
+  }
+  return f;
+}
+
+/** How a bank works out quarterly FD interest: HDFC charges actual days; most others take the rate ÷ 4. */
+export const fdMethod = (h) => h.method || (/hdfc/i.test(h.institution || '') ? 'days' : 'rate');
 
 export function fd(h, asOf) {
   const P = num(h.principal), r = num(h.rate) / 100;
@@ -41,7 +62,7 @@ export function fd(h, asOf) {
   if (!P || !validDate(start) || !validDate(end)) return { value: P, invested: P };
   const short = days(start, end) < 182; // under 6 months banks pay simple interest
   const grow = (at) => (h.payout && h.payout !== 'cumulative') ? P
-    : short ? P * (1 + (r * Math.max(0, days(start, at))) / 365) : bankGrowth(P, r, start, at, 3);
+    : short ? P * (1 + (r * Math.max(0, days(start, at))) / 365) : bankGrowth(P, r, start, at, 3, fdMethod(h));
   const at = asOf < end ? asOf : end;
   const out = { value: grow(at), invested: P, maturityDate: end, maturityValue: grow(end), matured: asOf >= end };
   if (h.payout && h.payout !== 'cumulative') {

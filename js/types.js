@@ -30,6 +30,7 @@ export const TYPES = {
       { k: 'startDate', label: 'Start date', kind: 'date', req: true },
       { k: 'maturityDate', label: 'Maturity date', kind: 'date', req: true, tenure: 'startDate' },
       { k: 'payout', label: 'Interest', kind: 'select', opts: [['cumulative', 'Reinvested (cumulative)'], ['quarterly', 'Paid out quarterly'], ['monthly', 'Paid out monthly']], def: 'cumulative' },
+      { k: 'method', label: 'Interest worked out', kind: 'select', opts: [['', 'Automatic for this bank'], ['rate', 'Rate ÷ 4 each quarter (ICICI, SBI, most banks)'], ['days', 'Actual days each quarter (HDFC Bank)']], def: '', hint: 'Pick the one whose maturity amount matches your bank’s.' },
       { k: 'autoRenew', label: 'Auto-renews on maturity', kind: 'check' },
       owner, notes,
     ],
