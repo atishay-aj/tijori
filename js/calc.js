@@ -45,12 +45,17 @@ export function fd(h, asOf) {
   const at = asOf < end ? asOf : end;
   const out = { value: grow(at), invested: P, maturityDate: end, maturityValue: grow(end), matured: asOf >= end };
   if (h.payout && h.payout !== 'cumulative') {
-    // interest goes to your account instead of growing the FD: show what it pays (approximate; banks round per payout)
+    // Interest goes to your account instead of growing the FD. Quarterly payout = rate / 4. Monthly payout is
+    // discounted so three of them compounded equal one quarter's interest: P x ((1 + r/4)^(1/3) - 1).
+    // Each payout is rounded to the rupee, as banks credit it.
     const months = h.payout === 'monthly' ? 1 : 3;
-    out.payoutEach = (P * r * months) / 12;
-    out.payoutEvery = h.payout === 'monthly' ? 'month' : 'quarter';
-    out.paidSoFar = (P * r * Math.max(0, days(start, at))) / 365;
-    out.payoutTotal = (P * r * days(start, end)) / 365;
+    const each = Math.round(months === 1 ? P * (Math.pow(1 + r / 4, 1 / 3) - 1) : (P * r) / 4);
+    const paid = (to) => { let k = 0; while (addMonths(start, (k + 1) * months) <= to && k < 1000) k++; return k; };
+    out.payoutEach = each;
+    out.payoutEvery = months === 1 ? 'month' : 'quarter';
+    out.paidSoFar = paid(at) * each;
+    const full = paid(end);
+    out.payoutTotal = full * each + (P * r * Math.max(0, days(addMonths(start, full * months), end))) / 365;
   }
   return out;
 }

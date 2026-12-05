@@ -135,12 +135,15 @@ test('INR formatting', () => {
   assert.equal(K.fmtDate('2026-12-05'), '5 Dec 2026');
 });
 
-test('payout FD: valued at the deposit, shows interest paid out', () => {
-  const v = K.fd({ principal: 120000, rate: 6, startDate: '2026-01-01', maturityDate: '2027-01-01', payout: 'monthly' }, '2026-07-02');
-  assert.equal(v.value, 120000);
-  assert.equal(v.maturityValue, 120000);
-  near(v.payoutEach, 600, 0.001, 'monthly payout');
-  near(v.paidSoFar, 120000 * 0.06 * 182 / 365, 0.01);
-  near(v.payoutTotal, 7200, 0.01);
-  assert.equal(K.fd({ principal: 120000, rate: 6, startDate: '2026-01-01', maturityDate: '2027-01-01', payout: 'quarterly' }, '2026-07-02').payoutEach, 1800);
+test('payout FD: valued at the deposit; monthly payout is the bank-discounted rate', () => {
+  const m = K.fd({ principal: 120000, rate: 6, startDate: '2026-01-01', maturityDate: '2027-01-01', payout: 'monthly' }, '2026-07-02');
+  assert.equal(m.value, 120000);
+  assert.equal(m.maturityValue, 120000);
+  assert.equal(m.payoutEach, Math.round(120000 * (Math.pow(1.015, 1 / 3) - 1)), 'P x ((1 + r/4)^(1/3) - 1)');
+  assert.equal(m.payoutEach, 597, 'not the simple 600');
+  assert.equal(m.paidSoFar, 6 * 597, 'six monthly payouts by 2 Jul');
+  assert.equal(m.payoutTotal, 12 * 597);
+  const q = K.fd({ principal: 120000, rate: 6, startDate: '2026-01-01', maturityDate: '2027-01-01', payout: 'quarterly' }, '2026-07-02');
+  assert.equal(q.payoutEach, 1800);
+  assert.equal(q.paidSoFar, 3600);
 });
