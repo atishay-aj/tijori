@@ -73,7 +73,7 @@ export const TYPES = {
     ],
   },
   ppf: {
-    label: 'PPF', plural: 'Public Provident Fund', short: 'PPF', icon: 'ppf',
+    label: 'PPF', plural: 'Public provident fund', short: 'PPF', icon: 'ppf',
     fields: [
       { k: 'institution', label: 'Bank / post office', kind: 'text', req: true, list: 'banks', ph: 'SBI' },
       { k: 'name', label: 'Label', kind: 'text' },
@@ -85,7 +85,7 @@ export const TYPES = {
     ],
   },
   nsc: {
-    label: 'NSC', plural: 'National Savings Certificates', short: 'NSC', icon: 'nsc',
+    label: 'NSC', plural: 'National savings certificates', short: 'NSC', icon: 'nsc',
     fields: [
       { k: 'institution', label: 'Post office', kind: 'text', def: 'India Post', list: 'banks' },
       { k: 'name', label: 'Certificate number', kind: 'text' },
@@ -96,7 +96,7 @@ export const TYPES = {
     ],
   },
   sgb: {
-    label: 'Sovereign Gold Bond', plural: 'Sovereign Gold Bonds', short: 'SGB', icon: 'sgb',
+    label: 'Sovereign gold bond', plural: 'Sovereign gold bonds', short: 'SGB', icon: 'sgb',
     fields: [
       { k: 'name', label: 'Series', kind: 'text', req: true, ph: 'SGB 2021-22 Series VIII' },
       { k: 'institution', label: 'Held via', kind: 'text', list: 'banks', ph: 'Zerodha / HDFC Bank' },

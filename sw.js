@@ -1,11 +1,10 @@
 // Offline shell. Caches only the app's own code, fonts and icons; your data lives encrypted in IndexedDB, never here.
-const VERSION = 'tijori-v13';
+const VERSION = 'tijori-v16';
 const SHELL = [
   './', 'index.html', 'manifest.webmanifest', 'css/app.css', 'css/fonts.css',
   'js/app.js', 'js/crypto.js', 'js/sync.js', 'js/merge.js', 'js/config.js', 'js/store.js', 'js/calc.js', 'js/types.js',
   'icons/icon.svg', 'icons/icon-192.png', 'icons/icon-512.png', 'icons/icon-180.png', 'icons/icon-maskable-512.png',
-  ...['Barlow-400', 'Barlow-500', 'Barlow-600', 'BarlowCondensed-500', 'BarlowCondensed-600', 'BarlowCondensed-700']
-    .flatMap((f) => [`fonts/${f}-latin.woff2`, `fonts/${f}-latin-ext.woff2`]),
+  ...['AnekLatin-400-700', 'Mukta-400', 'Mukta-500', 'Mukta-600'].flatMap((f) => [`fonts/${f}-latin.woff2`, `fonts/${f}-latin-ext.woff2`]),
 ];
 
 self.addEventListener('install', (e) => {

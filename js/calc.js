@@ -204,7 +204,7 @@ export function reminders(data, today, { from = addDays(today, -60), to = addDay
   const out = [];
   const ctx = data.settings || {};
   const push = (r) => { if (r.date >= from && r.date <= to) out.push({ lead: LEAD[r.kind] ?? 1, ...r }); };
-  const label = (h) => [h.institution, h.name].filter(Boolean).join(' · ');
+  const label = (h) => [h.institution, h.name].filter(Boolean).join(', ');
 
   for (const h of data.holdings || []) {
     const v = valueOf(h, today, ctx);
@@ -223,7 +223,7 @@ export function reminders(data, today, { from = addDays(today, -60), to = addDay
     if (h.type === 'mf' && +h.sipAmount > 0 && +h.sipDay >= 1) {
       const anchor = `${today.slice(0, 8)}${String(Math.min(28, +h.sipDay)).padStart(2, '0')}`;
       for (const d of monthlyDates(anchor, addDays(today, -40), to)) {
-        push({ ...base, key: `${h.id}:sip:${d}`, kind: 'sip', date: d, title: 'SIP debit — keep balance ready', amount: +h.sipAmount, auto: true });
+        push({ ...base, key: `${h.id}:sip:${d}`, kind: 'sip', date: d, title: 'SIP debit due', amount: +h.sipAmount, auto: true });
       }
     }
     if (h.type === 'ppf' && v.maturityDate) {
@@ -282,7 +282,7 @@ export function cashflows(data, from, to) {
   const out = [];
   const ctx = data.settings || {};
   const add = (e) => { if (e.date >= from && e.date <= to && e.amount > 0) out.push(e); };
-  const label = (h) => [h.institution, h.name].filter(Boolean).join(' · ');
+  const label = (h) => [h.institution, h.name].filter(Boolean).join(', ');
   for (const h of data.holdings || []) {
     const base = { holdingId: h.id, sub: label(h), owner: (h.owner || '').trim() || 'Self', type: h.type };
     if (h.type === 'fd' && validDate(h.startDate) && validDate(h.maturityDate)) {
@@ -386,7 +386,7 @@ export function toICS(list, { privateTitles = true, fmt = (n) => String(Math.rou
   for (const r of list) {
     const d = r.date.replace(/-/g, '');
     const next = addDays(r.date, 1).replace(/-/g, '');
-    const title = privateTitles ? 'Tijori: money reminder' : `${r.title}${r.amount ? ' — ₹' + fmt(r.amount) : ''}`;
+    const title = privateTitles ? 'Tijori: money reminder' : `${r.title}${r.amount ? ', ₹' + fmt(r.amount) : ''}`;
     lines.push('BEGIN:VEVENT', `UID:${r.key.replace(/[^\w:.-]/g, '')}@tijori.local`, `DTSTAMP:${dt}`,
       `DTSTART;VALUE=DATE:${d}`, `DTEND;VALUE=DATE:${next}`, fold(`SUMMARY:${icsEsc(title)}`));
     if (!privateTitles && r.sub) lines.push(fold(`DESCRIPTION:${icsEsc(r.sub)}`));

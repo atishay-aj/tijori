@@ -290,6 +290,7 @@ if (tabs) tabs.onmessage = (e) => { if (e.data === 'unlocked' && S.key) lock('Lo
 
 function enterApp(key, data) {
   tabs?.postMessage('unlocked');
+  S._engrave = true;
   S.key = key;
   S.data = migrate(data);
   S._pendingKey = S._pendingData = S._recovery = null;
@@ -400,6 +401,33 @@ const tcolor = (t) => `var(--t-${t})`;
 const titleOf = (h) => h.name || (h.type === 'bank' ? (TYPES.bank.fields[2].opts.find((o) => o[0] === h.acctType)?.[1] || 'Account') : TYPES[h.type].label);
 
 /* Overview */
+/* Security-print pattern for the total card: overlapping hypotrochoids (spirograph curves), as on banknotes and FD certificates */
+let guillocheCache = '';
+function guilloche(draw) {
+  if (!guillocheCache) guillocheCache = buildGuilloche();
+  return `<svg class="guilloche${draw ? ' draw' : ''}" viewBox="0 0 400 240" preserveAspectRatio="xMaxYMin slice" aria-hidden="true">${guillocheCache}</svg>`;
+}
+function buildGuilloche() {
+  // interlaced wavy rings (the same pattern as the app icon), centred off the top-right corner, plus wave bands at the foot
+  const ring = (cx, cy, R, a, n, ph) => {
+    let p = '';
+    for (let i = 0; i <= 720; i++) {
+      const t = (i / 720) * Math.PI * 2, r = R + a * Math.sin(n * t + ph);
+      p += (i ? 'L' : 'M') + (cx + r * Math.cos(t)).toFixed(1) + ',' + (cy + r * Math.sin(t)).toFixed(1);
+    }
+    return `<path d="${p}Z"/>`;
+  };
+  const wave = (y0, amp, freq, phase) => {
+    let p = '';
+    for (let x = -10; x <= 410; x += 4) p += (x > -10 ? 'L' : 'M') + x + ',' + (y0 + amp * Math.sin(x / freq + phase)).toFixed(1);
+    return `<path d="${p}"/>`;
+  };
+  let out = '';
+  for (let k = 0; k < 9; k++) for (const fam of [0, Math.PI]) out += ring(352, 30, 70 + k * 15, 7, 28, k * 0.42 + fam);
+  for (let i = 0; i < 4; i++) out += wave(216 + i * 5, 6, 16, i * 0.7);
+  return out;
+}
+
 function renderHome() {
   const d = S.data, t = today();
   if (!d.holdings.length) {
@@ -412,35 +440,38 @@ function renderHome() {
   const sum = summarize(hs, t, d.settings);
   const gainPct = pctOf(sum.gain, sum.invested);
   const rem = bucket(reminders({ ...d, holdings: hs }, t), t);
-  const next = [...rem.overdue, ...rem.due, ...rem.soon].filter((r) => !r.info || r.inDays <= 7).slice(0, 5);
+  const needs = [...rem.overdue, ...rem.due].filter((r) => !r.info).slice(0, 4);
+  const soon = cashflows({ ...d, holdings: hs }, t, addDays(t, 14));
+  const draw = S._engrave; S._engrave = false;
   const in90 = sum.rows.filter((r) => r.maturityDate && r.maturityDate >= t && days(t, r.maturityDate) <= 90);
   const monthly = hs.reduce((s, h) => s + (h.type === 'rd' && !valueOf(h, t).matured ? num(h.installment) : 0) + (h.type === 'mf' ? num(h.sipAmount) : 0), 0);
   const cash = sum.byType.find((g) => g.key === 'bank')?.value || 0;
 
   return `
-  <section class="hero" aria-label="Net worth">
-    <div class="stripes"></div>
-    <span class="lbl">${S.owner === 'all' ? 'Total portfolio' : esc(S.owner) + '’s portfolio'}</span>
+  <section class="hero" aria-label="Total value">
+    ${guilloche(draw)}
+    <span class="lbl">${S.owner === 'all' ? 'Total, today' : esc(S.owner) + '’s total, today'}</span>
     <div class="big money">${money(sum.total)}</div>
-    <div class="sub"><span>Invested <b>${short(sum.invested)}</b></span>
-      <span>Gain <b class="${sum.gain >= 0 ? 'up' : 'down'}">${S.masked ? '•••' : (sum.gain >= 0 ? '+' : '−') + fmtShort(Math.abs(sum.gain)).replace('−', '')} (${gainPct >= 0 ? '+' : ''}${gainPct.toFixed(1)}%)</b></span>
+    <div class="sub"><span><b class="${sum.gain >= 0 ? 'up' : 'down'}">${S.masked ? '•••' : (sum.gain >= 0 ? '+' : '−') + fmtShort(Math.abs(sum.gain)).replace('−', '') + ' (' + (gainPct >= 0 ? '+' : '−') + Math.abs(gainPct).toFixed(1) + '%)'}</b> on <b>${short(sum.invested)}</b> put in</span>
       <span>${sum.rows.length} holdings</span></div>
     ${S.owner === 'all' ? trendSVG(d.history) : ''}
   </section>
   ${ownerChips()}
   <div class="tiles">
-    <div class="tile"><div class="k">In banks</div><div class="v">${short(cash)}</div><div class="s">${sum.byType.find((g) => g.key === 'bank')?.count || 0} accounts</div></div>
-    <div class="tile"><div class="k">Due in 90d</div><div class="v">${short(in90.reduce((s, r) => s + (r.maturityValue ?? r.value), 0))}</div><div class="s">${in90.length ? in90.length + ' maturing' : 'nothing due'}</div></div>
-    <div class="tile"><div class="k">SIP + RD / mo</div><div class="v">${short(monthly)}</div><div class="s">auto-debits</div></div>
+    <div class="tile"><div class="k">In banks</div><div class="v money">${short(cash)}</div><div class="s">${sum.byType.find((g) => g.key === 'bank')?.count || 0} accounts</div></div>
+    <div class="tile"><div class="k">Maturing soon</div><div class="v money">${short(in90.reduce((s, r) => s + (r.maturityValue ?? r.value), 0))}</div><div class="s">${in90.length ? in90.length + ' in 90 days' : 'none in 90 days'}</div></div>
+    <div class="tile"><div class="k">Monthly debits</div><div class="v money">${short(monthly)}</div><div class="s">SIPs and RDs</div></div>
   </div>
-  ${next.length ? `<section class="sec"><h2 class="ch">Coming up <button class="linkbtn aside" data-act="go" data-v="reminders">All reminders</button></h2>
-    <div class="card flush">${next.map((r) => remRow(r, t)).join('')}</div></section>` : ''}
-  <section class="sec"><h2 class="ch">Where it sits <span class="aside">by asset type</span></h2>
+  ${needs.length ? `<section class="sec"><h2 class="ch">Needs you <button class="linkbtn aside" data-act="go" data-v="reminders">All reminders</button></h2>
+    <div class="card flush">${needs.map((r) => remRow(r, t)).join('')}</div></section>` : ''}
+  <section class="sec"><h2 class="ch">Next two weeks <button class="linkbtn aside" data-act="go" data-v="calendar">Calendar</button></h2>
+    <div class="card flush">${soon.length ? soon.slice(0, 6).map(flowRow).join('') : '<p class="empty-day" style="padding:14px 16px">No money due in or out.</p>'}</div></section>
+  <section class="sec"><h2 class="ch">Where it sits <span class="aside">by type</span></h2>
     <div class="card"><div class="alloc-bar" role="img" aria-label="Allocation by type">${sum.byType.map((g) => `<i style="width:${pctOf(g.value, sum.total)}%;background:${tcolor(g.key)}" title="${TYPES[g.key].label}"></i>`).join('')}</div>
     <ul class="legend clickable" style="margin-top:8px">${sum.byType.map((g) => `<li data-act="type" data-v="${g.key}"><span class="dot" style="background:${tcolor(g.key)}"></span>
       <span class="nm">${TYPES[g.key].plural}<small>${g.count}</small></span><span class="amt money">${short(g.value)}</span><span class="pct">${pctOf(g.value, sum.total).toFixed(1)}%</span></li>`).join('')}</ul></div>
   </section>
-  <section class="sec"><h2 class="ch">By bank &amp; institution</h2>
+  <section class="sec"><h2 class="ch">By bank</h2>
     <div class="card">${instBars(sum)}</div></section>`;
 }
 
@@ -448,14 +479,14 @@ function instBars(sum) {
   const max = sum.byInstitution[0]?.value || 1;
   return sum.byInstitution.slice(0, 12).map((g) => {
     const parts = TYPE_ORDER.map((t) => [t, sum.rows.filter((r) => (r.h.institution || '').trim() === (g.key === '—' ? '' : g.key) && r.h.type === t).reduce((s, r) => s + r.value, 0)]).filter((p) => p[1] > 0);
-    return `<div class="barrow"><span class="nm">${esc(g.key === '—' ? 'Not set' : g.key)} <span class="muted" style="font-weight:400;font-size:13px">· ${parts.map((p) => TYPES[p[0]].short).join(', ')}</span></span>
+    return `<div class="barrow"><span class="nm">${esc(g.key === '—' ? 'Not set' : g.key)} <span class="muted" style="font-weight:400;font-size:14px;margin-left:4px">${parts.map((p) => TYPES[p[0]].short).join(', ')}</span></span>
       <span class="amt money">${short(g.value)}</span>
       <div class="track" style="width:${Math.max(4, (g.value / max) * 100)}%">${parts.map((p) => `<i style="width:${pctOf(p[1], g.value)}%;background:${tcolor(p[0])}"></i>`).join('')}</div></div>`;
   }).join('');
 }
 
 function trendSVG(hist) {
-  if (!hist || hist.length < 2) return `<div class="trend-cap" style="margin-top:10px"><span>Your trend line starts filling in from tomorrow.</span></div>`;
+  if (!hist || hist.length < 2) return `<div class="trend-cap" style="margin-top:10px"><span>Your trend line starts from tomorrow.</span></div>`;
   const pts = hist.slice(-365);
   const vs = pts.map((p) => p.v);
   const lo = Math.min(...vs), hi = Math.max(...vs), span = hi - lo || 1;
@@ -463,15 +494,16 @@ function trendSVG(hist) {
   const xy = pts.map((p, i) => [(i / (pts.length - 1)) * W, H - 4 - ((p.v - lo) / span) * (H - 10)]);
   const line = xy.map((p, i) => `${i ? 'L' : 'M'}${p[0].toFixed(1)},${p[1].toFixed(1)}`).join('');
   return `<svg class="trend" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" aria-hidden="true"><path class="area" d="${line}L${W},${H}L0,${H}Z"/><path class="line" d="${line}"/></svg>
-    <div class="trend-cap"><span>${fmtDate(pts[0].d)}</span><span>${S.masked ? '' : 'low ' + fmtShort(lo) + ' · high ' + fmtShort(hi)}</span><span>Today</span></div>`;
+    <div class="trend-cap"><span>${fmtDate(pts[0].d)}</span><span>${S.masked ? '' : 'low ' + fmtShort(lo) + ', high ' + fmtShort(hi)}</span><span>Today</span></div>`;
 }
 
 /* Holdings */
-function metaOf(h, v, t) {
+function metaOf(h, v, t, withInst) {
   const bits = [];
+  if (withInst && h.institution) bits.push(esc(h.institution));
   switch (h.type) {
     case 'bank': bits.push(TYPES.bank.fields[2].opts.find((o) => o[0] === h.acctType)?.[1] || 'Savings'); if (h.last4) bits.push('••' + esc(h.last4));
-      if (v.accrued) bits.push(`${h.rate}% · ≈${S.masked ? '•••' : fmtINR(v.accrued)} interest since ${fmtDate(v.accruedFrom)}`); break;
+      if (v.accrued) bits.push(`${h.rate}%, ≈${S.masked ? '•••' : fmtINR(v.accrued)} interest since ${fmtDate(v.accruedFrom)}`); break;
     case 'fd': bits.push(`${h.rate}%`, v.matured ? `matured ${fmtDate(h.maturityDate)}` : `matures ${fmtDate(h.maturityDate)} (${fmtIn(days(t, h.maturityDate))})`); if (v.payoutEach) bits.push(`≈${S.masked ? '•••' : fmtINR(v.payoutEach)}/${v.payoutEvery} paid out`); break;
     case 'rd': bits.push(`${S.masked ? '₹•••' : fmtINR(h.installment)}/mo`, `${v.paid}/${v.total} paid`, `${h.rate}%`); break;
     case 'mf': bits.push(`${(+h.units).toLocaleString('en-IN', { maximumFractionDigits: 3 })} units @ ₹${(+h.nav).toFixed(2)}`); if (+h.sipAmount) bits.push(`SIP ${S.masked ? '•••' : fmtShort(+h.sipAmount)}`); break;
@@ -482,7 +514,7 @@ function metaOf(h, v, t) {
   }
   if (h.asOf && ['bank', 'mf', 'epf', 'ppf', 'other'].includes(h.type)) bits.push(`as of ${fmtDate(h.asOf)}`);
   if (S.owner === 'all' && owners().length > 1) bits.push(esc((h.owner || '').trim() || 'Self'));
-  return bits.join(' · ');
+  return bits.join(', ');
 }
 
 function itemRow(r, t, showType) {
@@ -494,10 +526,10 @@ function itemRow(r, t, showType) {
   else if (r.maturityDate && days(t, r.maturityDate) <= 30) pill = `<span class="pill warn">${fmtIn(days(t, r.maturityDate))}</span>`;
   if (h.type === 'sgb' && !r.priced) pill = `<span class="pill warn">Set gold price</span>`;
   return `<li><button class="item" data-act="edit" data-id="${h.id}">
-    <span class="t">${showType ? `<span class="tag" style="color:${tcolor(h.type)}">${TYPES[h.type].short}</span>` : ''}${esc(showType ? titleOf(h) : (h.type === 'mf' || h.type === 'sgb' || h.type === 'other' ? titleOf(h) : [h.institution, h.name].filter(Boolean).join(' · ') || titleOf(h)))} ${pill}</span>
+    <span class="t">${showType ? `<span class="tag" style="color:${tcolor(h.type)}">${TYPES[h.type].short}</span>` : ''}${esc(showType ? titleOf(h) : (h.name || h.institution || titleOf(h)))} ${pill}</span>
     <span class="v money">${money(r.value)}</span>
-    <span class="m">${metaOf(h, r, t)}</span>
-    <span class="g ${showGain ? (gain >= 0 ? 'up' : 'down') : ''}">${showGain ? (S.masked ? '•••' : `${gain >= 0 ? '+' : '−'}${fmtShort(Math.abs(gain)).replace('−', '')} · ${pctOf(gain, r.invested).toFixed(1)}%`) : ''}</span>
+    <span class="m">${metaOf(h, r, t, !showType && h.name && h.institution)}</span>
+    <span class="g ${showGain ? (gain >= 0 ? 'up' : 'down') : ''}">${showGain ? (S.masked ? '•••' : `${gain >= 0 ? '+' : '−'}${fmtShort(Math.abs(gain)).replace('−', '')} (${pctOf(gain, r.invested).toFixed(1)}%)`) : ''}</span>
   </button></li>`;
 }
 
@@ -516,7 +548,7 @@ function renderHoldings() {
   return `
   <div class="row between">
     <div class="seg" role="group" aria-label="Group by"><button data-act="groupby" data-v="type" aria-pressed="${S.groupBy === 'type'}">By type</button><button data-act="groupby" data-v="inst" aria-pressed="${S.groupBy === 'inst'}">By bank</button></div>
-    <span class="note num">${sum.rows.length} · <b class="money" style="color:var(--fg)">${money(sum.total)}</b></span>
+    <span class="note num">${sum.rows.length} holdings, <b class="money" style="color:var(--ink)">${money(sum.total)}</b></span>
   </div>
   <input type="search" id="q" placeholder="Search name, bank, folio…" value="${esc(S.query)}" aria-label="Search holdings">
   ${ownerChips()}
@@ -524,7 +556,7 @@ function renderHoldings() {
   ${groups.length ? groups.map((g) => {
     const tot = g.rows.reduce((s, r) => s + r.value, 0);
     const isType = S.groupBy === 'type';
-    const color = isType ? tcolor(g.key) : 'var(--muted)';
+    const color = isType ? tcolor(g.key) : 'var(--ink-3)';
     return `<section class="card group"><header><span class="gi" style="background:${color}">${icon(isType ? TYPES[g.key].icon : 'bank')}</span>
       <h3>${esc(isType ? TYPES[g.key].plural : (g.key === '—' ? 'Institution not set' : g.key))}<small>${g.rows.length}</small></h3><span class="tot money">${short(tot)}</span></header>
       <ul class="items">${g.rows.sort(sorter).map((r) => itemRow(r, t, !isType)).join('')}</ul></section>`;
@@ -537,7 +569,7 @@ function remRow(r, t, withDone = true) {
   return `<div class="rem ${cls}">
     <div class="date"><b>${+r.date.slice(8)}</b><span>${monShort(r.date)}${r.date.slice(0, 4) !== t.slice(0, 4) ? ' ’' + r.date.slice(2, 4) : ''}</span></div>
     <div class="body"><div class="ttl">${r.customId ? `<button class="linkbtn" style="color:inherit;text-decoration:none;font-weight:600;text-align:left" data-act="edit-rem" data-id="${r.customId}">${esc(r.title)}</button>` : esc(r.title)}</div>
-      <div class="sub">${[fmtIn(r.inDays), r.sub && esc(r.sub), r.amount ? `<span class="money">${money(r.amount)}</span>` : ''].filter(Boolean).join(' · ')}</div></div>
+      <div class="sub">${[fmtIn(r.inDays), r.sub && esc(r.sub), r.amount ? `<span class="money">${money(r.amount)}</span>` : ''].filter(Boolean).join(', ')}</div></div>
     <div class="acts">${withDone && !r.info ? `<button class="donebtn" data-act="${r.done ? 'undone' : 'done'}" data-key="${esc(r.key)}" aria-label="${r.done ? 'Mark not done' : 'Mark done'}: ${esc(r.title)}" title="${r.done ? 'Undo' : 'Done'}">${icon(r.done ? 'refresh' : 'check')}</button>` : ''}</div>
   </div>`;
 }
@@ -596,7 +628,7 @@ function flowRow(e) {
   const act = e.customId ? `data-act="edit-rem" data-id="${e.customId}"` : `data-act="edit" data-id="${e.holdingId}"`;
   return `<button class="flow" ${act}>
     <div class="date"><b>${+e.date.slice(8)}</b><span>${monShort(e.date)}</span></div>
-    <div style="min-width:0"><div class="ttl">${esc(e.title)}</div><div class="sub">${esc(e.sub || '')}${e.owner && owners().length > 1 && S.owner === 'all' ? ' · ' + esc(e.owner) : ''}</div></div>
+    <div style="min-width:0"><div class="ttl">${esc(e.title)}</div><div class="sub">${esc(e.sub || '')}${e.owner && owners().length > 1 && S.owner === 'all' ? (e.sub ? ', ' : '') + esc(e.owner) : ''}</div></div>
     <span class="amt ${e.dir} money">${S.masked ? sign + ' ₹•••' : sign + (e.est ? '≈' : '') + fmtINR(e.amount)}</span></button>`;
 }
 
@@ -619,14 +651,14 @@ function renderCalendar() {
     }
     const shown = c.sel && c.sel >= from && c.sel <= to ? on(c.sel) : ev;
     body = `<div class="calgrid">${['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].map((x) => `<span class="dow">${x}</span>`).join('')}${cells.join('')}</div>
-      <section class="sec"><h2 class="ch">${c.sel && c.sel >= from && c.sel <= to ? fmtDate(c.sel) + (c.sel === t ? ' · today' : '') : 'This month'}
+      <section class="sec"><h2 class="ch">${c.sel && c.sel >= from && c.sel <= to ? fmtDate(c.sel) + (c.sel === t ? ', today' : '') : 'This month'}
         ${c.sel ? '<button class="linkbtn aside" data-act="cal-day" data-v="">Show whole month</button>' : ''}</h2>
         <div class="card flush">${shown.length ? shown.map(flowRow).join('') : '<p class="empty-day" style="padding:14px">Nothing coming in or going out.</p>'}</div></section>`;
   } else if (c.mode === 'week') {
     const rows = [];
     for (let i = 0; i < 7; i++) {
       const d = addDays(from, i), list = on(d);
-      rows.push(`<div class="weekday${d === t ? ' today' : ''}">${['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'][i]} ${+d.slice(8)} ${monShort(d)}${d === t ? ' · today' : ''}</div>`);
+      rows.push(`<div class="weekday${d === t ? ' today' : ''}">${['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'][i]} ${+d.slice(8)} ${monShort(d)}${d === t ? ', today' : ''}</div>`);
       rows.push(list.length ? list.map(flowRow).join('') : '<div class="empty-day">—</div>');
     }
     body = `<div class="card flush">${rows.join('')}</div>`;
@@ -640,7 +672,7 @@ function renderCalendar() {
       const notes = names.length ? names.slice(0, 2).join(', ') + (names.length > 2 ? ` +${names.length - 2}` : '') : '—';
       return `<button class="yrow${mFrom.slice(0, 7) === t.slice(0, 7) ? ' now' : ''}" data-act="cal-month" data-v="${mFrom}">
         <span class="mo">${name.slice(0, 3)}</span><span class="ev">${esc(notes)}</span>
-        <span class="nums">${f.in ? `<span class="in money" style="color:var(--good)">+${S.masked ? '•••' : fmtShort(f.in)}</span>` : ''}${f.in && f.out ? '<br>' : ''}${f.out ? `<span class="money" style="color:var(--bad)">−${S.masked ? '•••' : fmtShort(f.out)}</span>` : ''}</span></button>`;
+        <span class="nums">${f.in ? `<span class="in money" style="color:var(--in)">+${S.masked ? '•••' : fmtShort(f.in)}</span>` : ''}${f.in && f.out ? '<br>' : ''}${f.out ? `<span class="money" style="color:var(--out)">−${S.masked ? '•••' : fmtShort(f.out)}</span>` : ''}</span></button>`;
     });
     body = `<div class="card flush">${months.join('')}</div>`;
   }
@@ -712,7 +744,7 @@ function renderSettings() {
   <section class="sec"><h2 class="ch">Danger zone</h2><div class="card flush set">
     <div class="opt"><div class="d"><b>Erase this device</b><span>Deletes the vault from this browser. Backups are not affected.</span></div><button class="btn small danger" data-act="erase">Erase</button></div>
   </div></section>
-  <p class="note center" style="text-align:center">Tijori · works offline · no data leaves this device</p>`;
+  <p class="note center">Tijori works offline. Your data stays on this device unless you turn on sync, and then only encrypted.</p>`;
 }
 
 /* ---------------- sheets ---------------- */
@@ -762,7 +794,8 @@ function openEditor(type, existing) {
   const insts = [...new Set([...S.data.holdings.map((x) => x.institution).filter(Boolean), ...BANKS])];
   const lists = `<datalist id="dl_banks">${insts.map((b) => `<option value="${esc(b)}">`).join('')}</datalist>
     <datalist id="dl_owners">${[...new Set(['Self', ...owners()])].map((o) => `<option value="${esc(o)}">`).join('')}</datalist>`;
-  openSheet(`${existing ? 'Edit' : 'Add'} ${esc(T.label)}`,
+  const noun = type === 'other' ? 'holding' : /^[A-Z]{2,}/.test(T.label) ? T.label : T.label[0].toLowerCase() + T.label.slice(1);
+  openSheet(`${existing ? 'Edit' : 'Add'} ${esc(noun)}`,
     `<form id="hform" class="form" novalidate>${T.fields.map((f) => fieldHTML(f, h)).join('')}<div class="calc" id="calc" hidden></div><p class="errbox" id="ferr" hidden style="grid-column:span 2"></p></form>${lists}`,
     `${existing ? `<button class="btn danger" data-act="del" data-id="${h.id}">Delete</button>` : `<button class="btn ghost" data-act="add">${icon('back')}Type</button>`}<span class="grow"></span>
      <button class="btn primary" type="submit" form="hform">${existing ? 'Save' : 'Add'}</button>`);
@@ -1026,7 +1059,7 @@ async function checkNotify() {
   if (!fresh.length) return;
   const title = st.privateNotify ? 'Tijori' : fresh.length === 1 ? fresh[0].title : `${fresh.length} money reminders due`;
   const body = st.privateNotify ? `${fresh.length} reminder${fresh.length > 1 ? 's' : ''} due. Open Tijori to see.`
-    : fresh.slice(0, 4).map((r) => `${r.title}${r.sub ? ' — ' + r.sub : ''}${r.amount ? ' · ' + fmtINR(r.amount) : ''}`).join('\n');
+    : fresh.slice(0, 4).map((r) => `${r.title}${r.sub ? ', ' + r.sub : ''}${r.amount ? ', ' + fmtINR(r.amount) : ''}`).join('\n');
   try {
     const reg = await navigator.serviceWorker?.getRegistration();
     if (reg) await reg.showNotification(title, { body, tag: 'tijori-due', icon: 'icons/icon-192.png', badge: 'icons/icon-192.png' });

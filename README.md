@@ -129,8 +129,8 @@ npm test         # 25 tests: crypto, sync password, merge, calculations/reminder
 - `js/types.js`: form fields and icons
 - `js/app.js`: lock screen, views, editor, backup, notifications
 - `sw.js`: offline support (caches app code only, never data); bump `VERSION` when you release changes
-- `css/`, `fonts/` (Barlow, self-hosted, OFL), `icons/`
+- `css/`, `fonts/` (Anek Latin and Mukta by Ek Type, self-hosted, OFL), `icons/`
 
 ## License
 
-Copyright (c) 2026 Atishay Jain. All rights reserved. The source is public to view, but it may not be used, copied or redistributed without written permission. The bundled Barlow fonts remain under the SIL Open Font License (`fonts/OFL.txt`). See [LICENSE](LICENSE).
+Copyright (c) 2026 Atishay Jain. All rights reserved. The source is public to view, but it may not be used, copied or redistributed without written permission. The bundled Anek Latin and Mukta fonts remain under the SIL Open Font License (`fonts/OFL.txt`). See [LICENSE](LICENSE).
