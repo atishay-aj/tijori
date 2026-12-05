@@ -283,7 +283,12 @@ function askNewPassphrase(dek, data) {
   });
 }
 
+// Only one tab may hold the vault open: each would save its own copy over the other's changes.
+const tabs = 'BroadcastChannel' in self ? new BroadcastChannel('tijori-tabs') : null;
+if (tabs) tabs.onmessage = (e) => { if (e.data === 'unlocked' && S.key) lock('Locked here because Tijori was opened in another tab.'); };
+
 function enterApp(key, data) {
+  tabs?.postMessage('unlocked');
   S.key = key;
   S.data = migrate(data);
   S._pendingKey = S._pendingData = S._recovery = null;
@@ -466,7 +471,7 @@ function metaOf(h, v, t) {
   switch (h.type) {
     case 'bank': bits.push(TYPES.bank.fields[2].opts.find((o) => o[0] === h.acctType)?.[1] || 'Savings'); if (h.last4) bits.push('••' + esc(h.last4));
       if (v.accrued) bits.push(`${h.rate}% · ≈${S.masked ? '•••' : fmtINR(v.accrued)} interest since ${fmtDate(v.accruedFrom)}`); break;
-    case 'fd': bits.push(`${h.rate}%`, v.matured ? `matured ${fmtDate(h.maturityDate)}` : `matures ${fmtDate(h.maturityDate)} (${fmtIn(days(t, h.maturityDate))})`); if (h.payout !== 'cumulative') bits.push('payout'); break;
+    case 'fd': bits.push(`${h.rate}%`, v.matured ? `matured ${fmtDate(h.maturityDate)}` : `matures ${fmtDate(h.maturityDate)} (${fmtIn(days(t, h.maturityDate))})`); if (v.payoutEach) bits.push(`≈${S.masked ? '•••' : fmtINR(v.payoutEach)}/${v.payoutEvery} paid out`); break;
     case 'rd': bits.push(`${S.masked ? '₹•••' : fmtINR(h.installment)}/mo`, `${v.paid}/${v.total} paid`, `${h.rate}%`); break;
     case 'mf': bits.push(`${(+h.units).toLocaleString('en-IN', { maximumFractionDigits: 3 })} units @ ₹${(+h.nav).toFixed(2)}`); if (+h.sipAmount) bits.push(`SIP ${S.masked ? '•••' : fmtShort(+h.sipAmount)}`); break;
     case 'ppf': bits.push(`matures ${fmtDate(v.maturityDate)}`); break;
@@ -692,7 +697,8 @@ function previewCalc(type, form) {
   const t = today();
   const v = valueOf(h, t, S.data.settings);
   const cells = [];
-  if (type === 'fd' && v.maturityValue) cells.push(['Value today', fmtINR(v.value)], ['Interest so far', fmtINR(v.value - v.invested)], ['At maturity', fmtINR(v.maturityValue)], ['Total interest', fmtINR(v.maturityValue - v.invested)]);
+  if (type === 'fd' && v.payoutEach) cells.push(['Value (deposit)', fmtINR(v.value)], ['Paid to you', `≈ ${fmtINR(v.payoutEach)} / ${v.payoutEvery}`], ['Paid out so far', '≈ ' + fmtINR(v.paidSoFar)], ['Over the full term', '≈ ' + fmtINR(v.payoutTotal)]);
+  else if (type === 'fd' && v.maturityValue) cells.push(['Value today', fmtINR(v.value)], ['Interest so far', fmtINR(v.value - v.invested)], ['At maturity', fmtINR(v.maturityValue)], ['Total interest', fmtINR(v.maturityValue - v.invested)]);
   if (type === 'bank' && v.yearly) cells.push(['Interest since ' + fmtDate(v.accruedFrom), '≈ ' + fmtINR(v.accrued)], ['Value incl. interest', fmtINR(v.value)], ['Interest per year', '≈ ' + fmtINR(v.yearly)]);
   if (type === 'rd' && v.maturityValue) cells.push(['Matures', fmtDate(v.maturityDate)], ['At maturity', fmtINR(v.maturityValue)], ['You pay in', fmtINR(num(h.installment) * num(h.months))]);
   if (type === 'nsc' && v.maturityValue) cells.push(['Matures', fmtDate(v.maturityDate)], ['At maturity', fmtINR(v.maturityValue)], ['Value today', fmtINR(v.value)]);

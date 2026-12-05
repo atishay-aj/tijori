@@ -43,7 +43,16 @@ export function fd(h, asOf) {
   const grow = (at) => (h.payout && h.payout !== 'cumulative') ? P
     : short ? P * (1 + (r * Math.max(0, days(start, at))) / 365) : bankGrowth(P, r, start, at, 3);
   const at = asOf < end ? asOf : end;
-  return { value: grow(at), invested: P, maturityDate: end, maturityValue: grow(end), matured: asOf >= end };
+  const out = { value: grow(at), invested: P, maturityDate: end, maturityValue: grow(end), matured: asOf >= end };
+  if (h.payout && h.payout !== 'cumulative') {
+    // interest goes to your account instead of growing the FD: show what it pays (approximate; banks round per payout)
+    const months = h.payout === 'monthly' ? 1 : 3;
+    out.payoutEach = (P * r * months) / 12;
+    out.payoutEvery = h.payout === 'monthly' ? 'month' : 'quarter';
+    out.paidSoFar = (P * r * Math.max(0, days(start, at))) / 365;
+    out.payoutTotal = (P * r * days(start, end)) / 365;
+  }
+  return out;
 }
 
 /** Recurring deposit: monthly instalments, each compounded quarterly until maturity (standard bank formula). */
