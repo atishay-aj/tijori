@@ -13,15 +13,36 @@ test('date helpers', () => {
   assert.equal(K.addDays('2026-12-31', 1), '2027-01-01');
 });
 
-test('FD: quarterly compounding, simple interest under 6 months, payout FDs stay at principal', () => {
-  const fd = { principal: 100000, rate: 7, startDate: '2025-01-01', maturityDate: '2026-01-01', payout: 'cumulative' };
-  near(K.fd(fd, '2026-06-01').maturityValue, 107186, 1, '1y @7%');
-  near(K.fd(fd, '2026-06-01').value, 107186, 1, 'value capped at maturity');
-  assert.equal(K.fd(fd, '2026-06-01').matured, true);
-  near(K.fd(fd, '2025-01-01').value, 100000, 0.01);
-  const short = { ...fd, maturityDate: '2025-04-02' };
-  near(K.fd(short, '2025-06-01').maturityValue, 100000 * (1 + 0.07 * 91 / 365), 1, 'simple interest');
-  assert.equal(K.fd({ ...fd, payout: 'quarterly' }, '2025-07-01').value, 100000);
+test('FD: bank method (quarters from the start date, simple interest for the days since)', () => {
+  const fd = { principal: 100000, rate: 7.1, startDate: '2026-03-10', maturityDate: '2027-03-10', payout: 'cumulative' };
+  near(K.fd(fd, '2026-08-25').value - 100000, 3279.6, 0.01, '2 quarters + 76 days');
+  near(K.fd(fd, '2026-09-01').value - 100000, 3418.18, 0.01, '2 quarters + 83 days');
+  near(K.fd(fd, '2026-09-01').maturityValue, 107291.28, 0.01, 'maturity value');
+  const fd1y = { principal: 100000, rate: 7, startDate: '2025-01-01', maturityDate: '2026-01-01', payout: 'cumulative' };
+  near(K.fd(fd1y, '2026-06-01').maturityValue, 107186, 1, '1y @7%');
+  near(K.fd(fd1y, '2026-06-01').value, 107186, 1, 'value capped at maturity');
+  assert.equal(K.fd(fd1y, '2026-06-01').matured, true);
+  near(K.fd(fd1y, '2025-01-01').value, 100000, 0.01);
+  const short = { ...fd1y, maturityDate: '2025-04-02' };
+  near(K.fd(short, '2025-06-01').maturityValue, 100000 * (1 + 0.07 * 91 / 365), 0.01, 'simple interest under 6 months');
+  assert.equal(K.fd({ ...fd1y, payout: 'quarterly' }, '2025-07-01').value, 100000);
+  const odd = { principal: 200000, rate: 7.75, startDate: '2026-01-15', maturityDate: '2027-04-04', payout: 'cumulative' };
+  near(K.fd(odd, '2028-01-01').maturityValue, 200000 * Math.pow(1 + 0.0775 / 4, 4) * (1 + 0.0775 * 79 / 365), 0.01, '444-day FD: 4 quarters + 79 days');
+});
+
+test('savings interest: estimated since the last quarter-end (or month-end) credit', () => {
+  assert.equal(K.lastCredit('2026-12-05', false), '2026-09-30');
+  assert.equal(K.lastCredit('2026-10-01', false), '2026-09-30');
+  assert.equal(K.lastCredit('2026-09-30', false), '2026-06-30');
+  assert.equal(K.lastCredit('2026-12-05', true), '2026-11-30');
+  assert.equal(K.lastCredit('2027-01-10', false), '2026-12-31');
+  const acc = { type: 'bank', balance: 100000, rate: 3, asOf: '2026-12-02', credit: 'quarterly' };
+  const v = K.savings(acc, '2026-12-05');
+  near(v.accrued, 100000 * 0.03 * 66 / 365, 0.01, '30 Sep to 5 Dec');
+  near(v.value, 100000 + v.accrued, 0.001);
+  assert.equal(v.invested, 100000);
+  assert.equal(K.savings({ ...acc, rate: '' }, '2026-12-05').value, 100000, 'no rate: just the balance');
+  near(K.savings({ ...acc, credit: 'monthly' }, '2026-12-05').accrued, 100000 * 0.03 * 5 / 365, 0.01, 'monthly credit: since 30 Nov');
 });
 
 test('RD: matches bank calculators', () => {
@@ -36,6 +57,7 @@ test('RD: matches bank calculators', () => {
 test('NSC: 5 years, yearly compounding', () => {
   const v = K.nsc({ amount: 1000, purchaseDate: '2024-04-01', rate: 7.7 }, '2026-01-01');
   near(v.maturityValue, 1449, 1);
+  near(v.value, 1000 * 1.077 * (1 + 0.077 * 275 / 365), 0.01, '1 full year + 275 days simple');
   assert.equal(v.maturityDate, '2029-04-01');
 });
 

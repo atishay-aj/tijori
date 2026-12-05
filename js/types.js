@@ -14,7 +14,10 @@ export const TYPES = {
       { k: 'acctType', label: 'Type', kind: 'select', opts: [['savings', 'Savings'], ['current', 'Current'], ['salary', 'Salary'], ['nre', 'NRE / NRO']], def: 'savings' },
       { k: 'last4', label: 'Last 4 digits', kind: 'text', ph: '1234', max: 4, pattern: '\\d{0,4}', hint: 'Optional. Only so you can tell accounts apart.' },
       { k: 'balance', label: 'Balance', kind: 'money', req: true },
-      asOf, owner, notes,
+      asOf,
+      { k: 'rate', label: 'Interest rate', kind: 'pct', ph: '2.70', hint: 'Optional. Savings interest is worked out daily and credited later; Tijori estimates what has built up since the last credit.' },
+      { k: 'credit', label: 'Interest credited', kind: 'select', opts: [['quarterly', 'Quarterly (Mar, Jun, Sep, Dec)'], ['monthly', 'Monthly']], def: 'quarterly' },
+      owner, notes,
     ],
   },
   fd: {

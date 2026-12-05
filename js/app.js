@@ -464,7 +464,8 @@ function trendSVG(hist) {
 function metaOf(h, v, t) {
   const bits = [];
   switch (h.type) {
-    case 'bank': bits.push(TYPES.bank.fields[2].opts.find((o) => o[0] === h.acctType)?.[1] || 'Savings'); if (h.last4) bits.push('••' + esc(h.last4)); break;
+    case 'bank': bits.push(TYPES.bank.fields[2].opts.find((o) => o[0] === h.acctType)?.[1] || 'Savings'); if (h.last4) bits.push('••' + esc(h.last4));
+      if (v.accrued) bits.push(`${h.rate}% · ≈${S.masked ? '•••' : fmtINR(v.accrued)} interest since ${fmtDate(v.accruedFrom)}`); break;
     case 'fd': bits.push(`${h.rate}%`, v.matured ? `matured ${fmtDate(h.maturityDate)}` : `matures ${fmtDate(h.maturityDate)} (${fmtIn(days(t, h.maturityDate))})`); if (h.payout !== 'cumulative') bits.push('payout'); break;
     case 'rd': bits.push(`${S.masked ? '₹•••' : fmtINR(h.installment)}/mo`, `${v.paid}/${v.total} paid`, `${h.rate}%`); break;
     case 'mf': bits.push(`${(+h.units).toLocaleString('en-IN', { maximumFractionDigits: 3 })} units @ ₹${(+h.nav).toFixed(2)}`); if (+h.sipAmount) bits.push(`SIP ${S.masked ? '•••' : fmtShort(+h.sipAmount)}`); break;
@@ -637,7 +638,7 @@ function fieldHTML(f, h) {
   const id = 'f_' + f.k;
   const req = f.req ? ' <span class="req">*</span>' : '';
   const hint = f.hint ? `<span class="hint">${esc(f.hint)}</span>` : '';
-  const half = ['money', 'pct', 'num', 'date'].includes(f.kind) || f.k === 'acctType' || f.k === 'last4' || f.k === 'folio' || f.k === 'schemeCode' ? ' half' : '';
+  const half = ['money', 'pct', 'num', 'date'].includes(f.kind) || f.k === 'acctType' || f.k === 'credit' || f.k === 'last4' || f.k === 'folio' || f.k === 'schemeCode' ? ' half' : '';
   let input;
   switch (f.kind) {
     case 'money': input = `<div class="affix"><span>₹</span><input type="text" inputmode="decimal" id="${id}" name="${f.k}" value="${esc(v)}" ${f.req ? 'required' : ''} autocomplete="off" placeholder="${esc(f.ph || '')}"></div>`; break;
@@ -691,7 +692,8 @@ function previewCalc(type, form) {
   const t = today();
   const v = valueOf(h, t, S.data.settings);
   const cells = [];
-  if (type === 'fd' && v.maturityValue) cells.push(['Value today', fmtINR(v.value)], ['At maturity', fmtINR(v.maturityValue)], ['Interest', fmtINR(v.maturityValue - v.invested)]);
+  if (type === 'fd' && v.maturityValue) cells.push(['Value today', fmtINR(v.value)], ['Interest so far', fmtINR(v.value - v.invested)], ['At maturity', fmtINR(v.maturityValue)], ['Total interest', fmtINR(v.maturityValue - v.invested)]);
+  if (type === 'bank' && v.yearly) cells.push(['Interest since ' + fmtDate(v.accruedFrom), '≈ ' + fmtINR(v.accrued)], ['Value incl. interest', fmtINR(v.value)], ['Interest per year', '≈ ' + fmtINR(v.yearly)]);
   if (type === 'rd' && v.maturityValue) cells.push(['Matures', fmtDate(v.maturityDate)], ['At maturity', fmtINR(v.maturityValue)], ['You pay in', fmtINR(num(h.installment) * num(h.months))]);
   if (type === 'nsc' && v.maturityValue) cells.push(['Matures', fmtDate(v.maturityDate)], ['At maturity', fmtINR(v.maturityValue)], ['Value today', fmtINR(v.value)]);
   if (type === 'ppf' && v.maturityDate) cells.push(['Matures', fmtDate(v.maturityDate)], ['Can extend', 'in 5-year blocks']);

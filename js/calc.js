@@ -24,15 +24,26 @@ const validDate = (s) => typeof s === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(s);
 /* ---------- per-instrument maths (Indian conventions) ---------- */
 
 /** Bank FD. Cumulative FDs compound quarterly; under 6 months banks pay simple interest. Payout FDs stay at principal. */
+/**
+ * The way Indian banks grow a deposit: interest is added to the balance every `months` counted from the start date,
+ * and the days since the last addition earn simple interest (actual/365). Matches bank calculators to the rupee.
+ */
+export function bankGrowth(P, r, start, at, months) {
+  let k = 0;
+  while (addMonths(start, (k + 1) * months) <= at && k < 2000) k++;
+  const lastStep = addMonths(start, k * months);
+  return P * Math.pow(1 + (r * months) / 12, k) * (1 + (r * Math.max(0, days(lastStep, at))) / 365);
+}
+
 export function fd(h, asOf) {
   const P = num(h.principal), r = num(h.rate) / 100;
   const start = h.startDate, end = h.maturityDate;
   if (!P || !validDate(start) || !validDate(end)) return { value: P, invested: P };
-  const tenure = years(start, end);
-  const grow = (t) => (h.payout && h.payout !== 'cumulative') ? P
-    : tenure < 0.5 ? P * (1 + r * t) : P * Math.pow(1 + r / 4, 4 * t);
-  const t = Math.min(years(start, asOf), tenure);
-  return { value: grow(t), invested: P, maturityDate: end, maturityValue: grow(tenure), matured: asOf >= end };
+  const short = days(start, end) < 182; // under 6 months banks pay simple interest
+  const grow = (at) => (h.payout && h.payout !== 'cumulative') ? P
+    : short ? P * (1 + (r * Math.max(0, days(start, at))) / 365) : bankGrowth(P, r, start, at, 3);
+  const at = asOf < end ? asOf : end;
+  return { value: grow(at), invested: P, maturityDate: end, maturityValue: grow(end), matured: asOf >= end };
 }
 
 /** Recurring deposit: monthly instalments, each compounded quarterly until maturity (standard bank formula). */
@@ -58,8 +69,8 @@ export function nsc(h, asOf) {
   const P = num(h.amount), r = num(h.rate) / 100;
   if (!P || !validDate(h.purchaseDate)) return { value: P, invested: P };
   const end = addYears(h.purchaseDate, 5);
-  const t = Math.min(years(h.purchaseDate, asOf), 5);
-  return { value: P * Math.pow(1 + r, t), invested: P, maturityDate: end, maturityValue: P * Math.pow(1 + r, 5), matured: asOf >= end };
+  const at = asOf < end ? asOf : end;
+  return { value: bankGrowth(P, r, h.purchaseDate, at, 12), invested: P, maturityDate: end, maturityValue: bankGrowth(P, r, h.purchaseDate, end, 12), matured: asOf >= end };
 }
 
 /** PPF matures 15 full financial years after the end of the FY in which it was opened. */
@@ -89,6 +100,29 @@ export function sgb(h, asOf, ctx = {}) {
   return out;
 }
 
+/** Last interest-credit date strictly before `d`: month ends (monthly) or quarter ends Mar/Jun/Sep/Dec (quarterly). */
+export function lastCredit(d, monthly) {
+  let [y, m] = d.split('-').map(Number);
+  for (let i = 0; i < 24; i++) {
+    const end = iso(new Date(Date.UTC(y, m, 0))); // last day of month m
+    if (end < d && (monthly || m % 3 === 0)) return end;
+    m--; if (m === 0) { m = 12; y--; }
+  }
+  return d;
+}
+
+/**
+ * Savings account. Interest is worked out daily and credited quarterly (most banks) or monthly, so the balance you typed
+ * doesn't include interest earned since the last credit. Estimated here on that balance and added to the value.
+ */
+export function savings(h, asOf) {
+  const bal = num(h.balance), r = num(h.rate) / 100;
+  if (!r || !validDate(h.asOf)) return { value: bal, invested: bal };
+  const from = lastCredit(h.asOf, h.credit === 'monthly');
+  const accrued = asOf > from ? (bal * r * days(from, asOf)) / 365 : 0;
+  return { value: bal + accrued, invested: bal, accrued, accruedFrom: from, yearly: bal * r };
+}
+
 export function mf(h) {
   const units = num(h.units), nav = num(h.nav);
   return { value: units * nav, invested: num(h.invested) || units * nav };
@@ -102,7 +136,7 @@ export function valueOf(h, asOf, ctx) {
     case 'ppf': return ppf(h, asOf);
     case 'sgb': return sgb(h, asOf, ctx);
     case 'mf': return mf(h);
-    case 'bank': return { value: num(h.balance), invested: num(h.balance) };
+    case 'bank': return savings(h, asOf);
     case 'epf': return { value: num(h.balance), invested: num(h.balance) };
     default: return { value: num(h.value), invested: num(h.invested) || num(h.value) };
   }

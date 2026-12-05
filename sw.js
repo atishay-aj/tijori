@@ -1,5 +1,5 @@
 // Offline shell. Caches only the app's own code, fonts and icons; your data lives encrypted in IndexedDB, never here.
-const VERSION = 'tijori-v9';
+const VERSION = 'tijori-v10';
 const SHELL = [
   './', 'index.html', 'manifest.webmanifest', 'css/app.css', 'css/fonts.css',
   'js/app.js', 'js/crypto.js', 'js/sync.js', 'js/merge.js', 'js/config.js', 'js/store.js', 'js/calc.js', 'js/types.js',
