@@ -80,8 +80,11 @@ export const TYPES = {
       { k: 'openDate', label: 'Account opened on', kind: 'date', req: true, hint: 'Maturity is worked out from this.' },
       { k: 'balance', label: 'Current balance', kind: 'money', req: true },
       { k: 'invested', label: 'Total deposited so far', kind: 'money' },
-      { k: 'yearly', label: 'Planned yearly deposit', kind: 'money', ph: '150000' },
-      asOf, owner, notes,
+      asOf,
+      { k: 'siAmount', label: 'Standing instruction, each month', kind: 'money', ph: '1000', hint: 'If your bank moves money into this PPF automatically. Deposits after the balance date are added for you.' },
+      { k: 'siDay', label: 'On day of month', kind: 'num', min: 1, max: 28, ph: '2', hint: 'By the 5th earns that month’s interest.' },
+      { k: 'yearly', label: 'Extra yearly deposit (lump sum)', kind: 'money', ph: '50000', hint: 'Optional. Shown on 31 March in the calendar.' },
+      owner, notes,
     ],
   },
   nsc: {

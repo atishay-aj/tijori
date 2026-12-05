@@ -444,7 +444,7 @@ function renderHome() {
   const soon = cashflows({ ...d, holdings: hs }, t, addDays(t, 14));
   const draw = S._engrave; S._engrave = false;
   const in90 = sum.rows.filter((r) => r.maturityDate && r.maturityDate >= t && days(t, r.maturityDate) <= 90);
-  const monthly = hs.reduce((s, h) => s + (h.type === 'rd' && !valueOf(h, t).matured ? num(h.installment) : 0) + (h.type === 'mf' ? num(h.sipAmount) : 0), 0);
+  const monthly = hs.reduce((s, h) => s + (h.type === 'rd' && !valueOf(h, t).matured ? num(h.installment) : 0) + (h.type === 'mf' ? num(h.sipAmount) : 0) + (h.type === 'ppf' && !valueOf(h, t).matured ? num(h.siAmount) : 0), 0);
   const cash = sum.byType.find((g) => g.key === 'bank')?.value || 0;
 
   return `
@@ -460,7 +460,7 @@ function renderHome() {
   <div class="tiles">
     <div class="tile"><div class="k">In banks</div><div class="v money">${short(cash)}</div><div class="s">${sum.byType.find((g) => g.key === 'bank')?.count || 0} accounts</div></div>
     <div class="tile"><div class="k">Maturing soon</div><div class="v money">${short(in90.reduce((s, r) => s + (r.maturityValue ?? r.value), 0))}</div><div class="s">${in90.length ? in90.length + ' in 90 days' : 'none in 90 days'}</div></div>
-    <div class="tile"><div class="k">Monthly debits</div><div class="v money">${short(monthly)}</div><div class="s">SIPs and RDs</div></div>
+    <div class="tile"><div class="k">Monthly debits</div><div class="v money">${short(monthly)}</div><div class="s">SIPs, RDs, PPF</div></div>
   </div>
   ${needs.length ? `<section class="sec"><h2 class="ch">Needs you <button class="linkbtn aside" data-act="go" data-v="reminders">All reminders</button></h2>
     <div class="card flush">${needs.map((r) => remRow(r, t)).join('')}</div></section>` : ''}
@@ -498,6 +498,8 @@ function trendSVG(hist) {
 }
 
 /* Holdings */
+const ordinal = (n) => n + ((n % 100 >= 11 && n % 100 <= 13) ? 'th' : ['th', 'st', 'nd', 'rd'][n % 10] || 'th');
+
 function metaOf(h, v, t, withInst) {
   const bits = [];
   if (withInst && h.institution) bits.push(esc(h.institution));
@@ -507,12 +509,12 @@ function metaOf(h, v, t, withInst) {
     case 'fd': bits.push(`${h.rate}%`, v.matured ? `matured ${fmtDate(h.maturityDate)}` : `matures ${fmtDate(h.maturityDate)} (${fmtIn(days(t, h.maturityDate))})`); if (v.payoutEach) bits.push(`≈${S.masked ? '•••' : fmtINR(v.payoutEach)}/${v.payoutEvery} paid out`); break;
     case 'rd': bits.push(`${S.masked ? '₹•••' : fmtINR(h.installment)}/mo`, `${v.paid}/${v.total} paid`, `${h.rate}%`); break;
     case 'mf': bits.push(`${(+h.units).toLocaleString('en-IN', { maximumFractionDigits: 3 })} units @ ₹${(+h.nav).toFixed(2)}`); if (+h.sipAmount) bits.push(`SIP ${S.masked ? '•••' : fmtShort(+h.sipAmount)}`); break;
-    case 'ppf': bits.push(`matures ${fmtDate(v.maturityDate)}`); break;
+    case 'ppf': if (+h.siAmount) bits.push(`${S.masked ? '₹•••' : fmtINR(+h.siAmount)}/mo on the ${ordinal(+h.siDay || 1)}`); if (v.siSince) bits.push(`incl. ${S.masked ? '₹•••' : fmtINR(v.siSince)} added since ${fmtDate(h.asOf)}`); bits.push(`matures ${fmtDate(v.maturityDate)}`); break;
     case 'nsc': bits.push(`${h.rate}%`, v.matured ? 'matured' : `matures ${fmtDate(v.maturityDate)}`); break;
     case 'sgb': bits.push(`${h.grams} g`, v.matured ? 'matured' : `matures ${fmtDate(v.maturityDate)}`); break;
     case 'epf': if (+h.monthly) bits.push(`${S.masked ? '•••' : fmtShort(+h.monthly)}/mo`); break;
   }
-  if (h.asOf && ['bank', 'mf', 'epf', 'ppf', 'other'].includes(h.type)) bits.push(`as of ${fmtDate(h.asOf)}`);
+  if (h.asOf && ['bank', 'mf', 'epf', 'ppf', 'other'].includes(h.type) && !v.siSince) bits.push(`as of ${fmtDate(h.asOf)}`);
   if (S.owner === 'all' && owners().length > 1) bits.push(esc((h.owner || '').trim() || 'Self'));
   return bits.join(', ');
 }
@@ -831,7 +833,11 @@ function previewCalc(type, form) {
   if (type === 'bank' && v.yearly) cells.push(['Interest since ' + fmtDate(v.accruedFrom), '≈ ' + fmtINR(v.accrued)], ['Value incl. interest', fmtINR(v.value)], ['Interest per year', '≈ ' + fmtINR(v.yearly)]);
   if (type === 'rd' && v.maturityValue) cells.push(['Matures', fmtDate(v.maturityDate)], ['At maturity', fmtINR(v.maturityValue)], ['You pay in', fmtINR(num(h.installment) * num(h.months))]);
   if (type === 'nsc' && v.maturityValue) cells.push(['Matures', fmtDate(v.maturityDate)], ['At maturity', fmtINR(v.maturityValue)], ['Value today', fmtINR(v.value)]);
-  if (type === 'ppf' && v.maturityDate) cells.push(['Matures', fmtDate(v.maturityDate)], ['Can extend', 'in 5-year blocks']);
+  if (type === 'ppf' && v.maturityDate) {
+    if (v.siSince) cells.push(['Value today', fmtINR(v.value)], ['Added by instruction', fmtINR(v.siSince)]);
+    if (num(h.siAmount) > 0) cells.push(['Per year by instruction', fmtINR(num(h.siAmount) * 12)]);
+    cells.push(['Matures', fmtDate(v.maturityDate)]);
+  }
   if (type === 'sgb' && v.maturityDate) cells.push(['Value', fmtINR(v.value) + (v.priced ? '' : '*')], ['Interest / 6 mo', fmtINR(v.coupon)], ['Matures', fmtDate(v.maturityDate)], ['Exit allowed from', fmtDate(v.exitFrom)]);
   if (type === 'mf' && v.value) cells.push(['Current value', fmtINR(v.value)], ['Gain', fmtINR(v.value - v.invested)]);
   box.hidden = !cells.length;

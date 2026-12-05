@@ -189,3 +189,23 @@ test('cash-flow calendar: payouts, instalments, SIPs, maturities, savings intere
   assert.equal(year.filter((e) => e.kind === 'installment').length, 12);
   assert.equal(year.filter((e) => e.kind === 'interest').length, 4, 'savings interest at all four quarter ends');
 });
+
+test('PPF standing instruction: deposits since the balance date, calendar debits, reminders', () => {
+  const h = { id: 'p', type: 'ppf', institution: 'Bank D', openDate: '2018-05-10', balance: 200000, invested: 150000, asOf: '2026-09-20', siAmount: 2500, siDay: 3 };
+  const v = K.ppf(h, '2026-12-05');
+  assert.equal(v.siSince, 3 * 2500, '3 Oct, 3 Nov, 3 Dec');
+  assert.equal(v.value, 207500);
+  assert.equal(v.invested, 157500);
+  assert.equal(K.ppf({ ...h, siAmount: '' }, '2026-12-05').value, 200000, 'no instruction: just the balance');
+  assert.deepEqual(K.siDates(3, '2026-09-20', '2026-12-05', '2034-04-01'), ['2026-10-03', '2026-11-03', '2026-12-03']);
+  assert.deepEqual(K.siDates(3, '2033-12-01', '2034-06-30', '2034-04-01'), ['2033-12-03', '2034-01-03', '2034-02-03', '2034-03-03'], 'stops at maturity');
+
+  const dec = K.cashflows({ holdings: [h], reminders: [] }, '2026-12-01', '2026-12-31');
+  assert.deepEqual(dec.map((e) => [e.date, e.amount, e.dir, e.kind]), [['2026-12-03', 2500, 'out', 'si']]);
+
+  const rem = K.reminders({ holdings: [h], createdAt: '2026-12-01T00:00:00Z' }, '2026-12-05');
+  assert.ok(rem.some((r) => r.kind === 'si' && r.date === '2027-01-03' && r.auto), 'upcoming instruction reminder');
+  assert.ok(!rem.some((r) => r.kind === 'deposit'), 'no "minimum ₹500 by 31 March" to-do when the instruction covers it');
+  const noSi = K.reminders({ holdings: [{ ...h, siAmount: '' }], createdAt: '2026-12-01T00:00:00Z' }, '2026-12-05');
+  assert.ok(noSi.some((r) => r.kind === 'deposit'), 'without an instruction the yearly minimum reminder stays');
+});

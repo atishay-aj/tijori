@@ -94,10 +94,31 @@ export function ppfMaturity(openDate) {
   const fyEnd = m >= 4 ? y + 1 : y;
   return `${fyEnd + 15}-04-01`;
 }
+/** Dates of a monthly standing instruction on `day` (1–28) after `after` and up to `to`, stopping before `end`. */
+export function siDates(day, after, to, end) {
+  const out = [];
+  if (!(+day >= 1) || !validDate(after) || !validDate(to)) return out;
+  const dd = String(Math.min(28, +day)).padStart(2, '0');
+  for (let d = `${after.slice(0, 8)}${dd}`, i = 0; d <= to && i < 600; d = addMonths(d, 1), i++) {
+    if (end && d >= end) break;
+    if (d > after) out.push(d);
+  }
+  return out;
+}
+
 export function ppf(h, asOf) {
   const bal = num(h.balance);
   const maturityDate = ppfMaturity(h.openDate);
-  return { value: bal, invested: num(h.invested) || bal, maturityDate, matured: maturityDate ? asOf >= maturityDate : false };
+  const out = { value: bal, invested: num(h.invested) || bal, maturityDate, matured: maturityDate ? asOf >= maturityDate : false };
+  const si = num(h.siAmount);
+  if (si > 0 && validDate(h.asOf)) {
+    // standing-instruction deposits made since the balance you entered
+    const n = siDates(h.siDay, h.asOf, asOf, maturityDate).length;
+    out.siSince = n * si;
+    out.value += out.siSince;
+    out.invested += out.siSince;
+  }
+  return out;
 }
 
 /** Sovereign Gold Bond: value = grams x today's gold price; 2.5% a year on the issue price, paid half-yearly; 8-year term, exit allowed from year 5. */
@@ -181,7 +202,7 @@ export function summarize(holdings, asOf, ctx) {
 /* ---------- reminders ---------- */
 
 // lead = days ahead a reminder counts as "due" (shown at top, badged and notified)
-const LEAD = { maturity: 14, deposit: 21, installment: 2, sip: 2, coupon: 3, exit: 30, stale: 0, backup: 0, custom: 1 };
+const LEAD = { maturity: 14, deposit: 21, installment: 2, sip: 2, si: 2, coupon: 3, exit: 30, stale: 0, backup: 0, custom: 1 };
 const STALE_DAYS = { bank: 45, mf: 45, epf: 400, ppf: 400, other: 120 };
 
 function monthlyDates(anchor, from, to, endBefore) {
@@ -227,10 +248,17 @@ export function reminders(data, today, { from = addDays(today, -60), to = addDay
       }
     }
     if (h.type === 'ppf' && v.maturityDate) {
-      for (let y = +today.slice(0, 4) - 1; y <= +to.slice(0, 4); y++) {
-        const d = `${y}-03-31`;
-        if (d < v.maturityDate) push({ ...base, key: `${h.id}:ppfdep:${y}`, kind: 'deposit', date: d,
-          title: 'PPF yearly deposit (min ₹500; deposit by the 5th to earn that month’s interest)', amount: +h.yearly || 0 });
+      const si = num(h.siAmount);
+      for (const d of siDates(h.siDay, addDays(today, -41), to, v.maturityDate)) {
+        push({ ...base, key: `${h.id}:si:${d}`, kind: 'si', date: d, title: 'PPF standing instruction, keep balance ready', amount: si, auto: true });
+      }
+      // the yearly minimum (₹500 by 31 March) is only a to-do when no standing instruction covers it
+      if (si * 12 < 500 || +h.yearly > 0) {
+        for (let y = +today.slice(0, 4) - 1; y <= +to.slice(0, 4); y++) {
+          const d = `${y}-03-31`;
+          if (d < v.maturityDate) push({ ...base, key: `${h.id}:ppfdep:${y}`, kind: 'deposit', date: d,
+            title: si * 12 >= 500 ? 'PPF extra yearly deposit' : 'PPF yearly deposit (min ₹500; deposit by the 5th to earn that month’s interest)', amount: +h.yearly || 0 });
+        }
       }
     }
     if (h.type === 'sgb' && validDate(h.issueDate)) {
@@ -312,8 +340,9 @@ export function cashflows(data, from, to) {
     }
     if (h.type === 'ppf' && validDate(h.openDate)) {
       const end = ppfMaturity(h.openDate);
+      for (const d of siDates(h.siDay, addDays(from, -1), to, end)) add({ ...base, kind: 'si', date: d, amount: num(h.siAmount), dir: 'out', title: 'PPF standing instruction' });
       for (let y = +from.slice(0, 4); y <= +to.slice(0, 4); y++) {
-        if (`${y}-03-31` < end) add({ ...base, kind: 'deposit', date: `${y}-03-31`, amount: num(h.yearly), dir: 'out', title: 'PPF yearly deposit (planned)', est: true });
+        if (`${y}-03-31` < end) add({ ...base, kind: 'deposit', date: `${y}-03-31`, amount: num(h.yearly), dir: 'out', title: 'PPF extra yearly deposit (planned)', est: true });
       }
       add({ ...base, kind: 'maturity', date: end, amount: num(h.balance), dir: 'in', title: 'PPF matures (at today’s balance)', est: true });
     }
