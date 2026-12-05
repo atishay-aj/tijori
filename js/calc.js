@@ -94,14 +94,21 @@ export function ppfMaturity(openDate) {
   const fyEnd = m >= 4 ? y + 1 : y;
   return `${fyEnd + 15}-04-01`;
 }
-/** Dates of a monthly standing instruction on `day` (1–28) after `after` and up to `to`, stopping before `end`. */
+/**
+ * Dates of a monthly debit on `day` (1–31) after `after` and up to `to`, stopping before `end`.
+ * In shorter months a 29th–31st falls on the last day (e.g. 28 Feb), as banks and AMCs do.
+ */
 export function siDates(day, after, to, end) {
   const out = [];
-  if (!(+day >= 1) || !validDate(after) || !validDate(to)) return out;
-  const dd = String(Math.min(28, +day)).padStart(2, '0');
-  for (let d = `${after.slice(0, 8)}${dd}`, i = 0; d <= to && i < 600; d = addMonths(d, 1), i++) {
-    if (end && d >= end) break;
+  day = Math.min(31, Math.round(+day));
+  if (!(day >= 1) || !validDate(after) || !validDate(to)) return out;
+  let [y, m] = after.split('-').map(Number);
+  for (let i = 0; i < 600; i++) {
+    const last = new Date(Date.UTC(y, m, 0)).getUTCDate();
+    const d = `${y}-${String(m).padStart(2, '0')}-${String(Math.min(day, last)).padStart(2, '0')}`;
+    if (d > to || (end && d >= end)) break;
     if (d > after) out.push(d);
+    m++; if (m === 13) { m = 1; y++; }
   }
   return out;
 }
@@ -158,9 +165,17 @@ export function savings(h, asOf) {
   return { value: bal + accrued, invested: bal, accrued, accruedFrom: from, yearly: bal * r };
 }
 
-export function mf(h) {
+export function mf(h, asOf) {
   const units = num(h.units), nav = num(h.nav);
-  return { value: units * nav, invested: num(h.invested) || units * nav };
+  const out = { value: units * nav, invested: num(h.invested) || units * nav };
+  const sip = num(h.sipAmount);
+  if (sip > 0 && asOf && validDate(h.asOf)) {
+    // SIP instalments since units and NAV were last updated: counted at cost until you update them
+    out.sipSince = siDates(h.sipDay, h.asOf, asOf).length * sip;
+    out.value += out.sipSince;
+    out.invested += out.sipSince;
+  }
+  return out;
 }
 
 export function valueOf(h, asOf, ctx) {
@@ -170,7 +185,7 @@ export function valueOf(h, asOf, ctx) {
     case 'nsc': return nsc(h, asOf);
     case 'ppf': return ppf(h, asOf);
     case 'sgb': return sgb(h, asOf, ctx);
-    case 'mf': return mf(h);
+    case 'mf': return mf(h, asOf);
     case 'bank': return savings(h, asOf);
     case 'epf': return { value: num(h.balance), invested: num(h.balance) };
     default: return { value: num(h.value), invested: num(h.invested) || num(h.value) };
@@ -242,8 +257,7 @@ export function reminders(data, today, { from = addDays(today, -60), to = addDay
       }
     }
     if (h.type === 'mf' && +h.sipAmount > 0 && +h.sipDay >= 1) {
-      const anchor = `${today.slice(0, 8)}${String(Math.min(28, +h.sipDay)).padStart(2, '0')}`;
-      for (const d of monthlyDates(anchor, addDays(today, -40), to)) {
+      for (const d of siDates(h.sipDay, addDays(today, -41), to)) {
         push({ ...base, key: `${h.id}:sip:${d}`, kind: 'sip', date: d, title: 'SIP debit due', amount: +h.sipAmount, auto: true });
       }
     }
@@ -331,8 +345,7 @@ export function cashflows(data, from, to) {
       add({ ...base, kind: 'maturity', date: v.maturityDate, amount: v.maturityValue, dir: 'in', title: 'RD matures' });
     }
     if (h.type === 'mf' && num(h.sipAmount) > 0 && +h.sipDay >= 1) {
-      const day = String(Math.min(28, +h.sipDay)).padStart(2, '0');
-      for (let d = `${from.slice(0, 8)}${day}`; d <= to; d = addMonths(d, 1)) add({ ...base, kind: 'sip', date: d, amount: num(h.sipAmount), dir: 'out', title: 'SIP debit' });
+      for (const d of siDates(h.sipDay, addDays(from, -1), to)) add({ ...base, kind: 'sip', date: d, amount: num(h.sipAmount), dir: 'out', title: 'SIP debit' });
     }
     if (h.type === 'nsc' && validDate(h.purchaseDate)) {
       const v = nsc(h, h.purchaseDate);

@@ -508,13 +508,13 @@ function metaOf(h, v, t, withInst) {
       if (v.accrued) bits.push(`${h.rate}%, ≈${S.masked ? '•••' : fmtINR(v.accrued)} interest since ${fmtDate(v.accruedFrom)}`); break;
     case 'fd': bits.push(`${h.rate}%`, v.matured ? `matured ${fmtDate(h.maturityDate)}` : `matures ${fmtDate(h.maturityDate)} (${fmtIn(days(t, h.maturityDate))})`); if (v.payoutEach) bits.push(`≈${S.masked ? '•••' : fmtINR(v.payoutEach)}/${v.payoutEvery} paid out`); break;
     case 'rd': bits.push(`${S.masked ? '₹•••' : fmtINR(h.installment)}/mo`, `${v.paid}/${v.total} paid`, `${h.rate}%`); break;
-    case 'mf': bits.push(`${(+h.units).toLocaleString('en-IN', { maximumFractionDigits: 3 })} units @ ₹${(+h.nav).toFixed(2)}`); if (+h.sipAmount) bits.push(`SIP ${S.masked ? '•••' : fmtShort(+h.sipAmount)}`); break;
+    case 'mf': bits.push(`${(+h.units).toLocaleString('en-IN', { maximumFractionDigits: 3 })} units @ ₹${(+h.nav).toFixed(2)}`); if (+h.sipAmount) bits.push(`SIP ${S.masked ? '•••' : fmtINR(+h.sipAmount)} on the ${ordinal(+h.sipDay || 1)}`); if (v.sipSince) bits.push(`incl. ≈${S.masked ? '•••' : fmtINR(v.sipSince)} SIP since ${fmtDate(h.asOf)}`); break;
     case 'ppf': if (+h.siAmount) bits.push(`${S.masked ? '₹•••' : fmtINR(+h.siAmount)}/mo on the ${ordinal(+h.siDay || 1)}`); if (v.siSince) bits.push(`incl. ${S.masked ? '₹•••' : fmtINR(v.siSince)} added since ${fmtDate(h.asOf)}`); bits.push(`matures ${fmtDate(v.maturityDate)}`); break;
     case 'nsc': bits.push(`${h.rate}%`, v.matured ? 'matured' : `matures ${fmtDate(v.maturityDate)}`); break;
     case 'sgb': bits.push(`${h.grams} g`, v.matured ? 'matured' : `matures ${fmtDate(v.maturityDate)}`); break;
     case 'epf': if (+h.monthly) bits.push(`${S.masked ? '•••' : fmtShort(+h.monthly)}/mo`); break;
   }
-  if (h.asOf && ['bank', 'mf', 'epf', 'ppf', 'other'].includes(h.type) && !v.siSince) bits.push(`as of ${fmtDate(h.asOf)}`);
+  if (h.asOf && ['bank', 'mf', 'epf', 'ppf', 'other'].includes(h.type) && !v.siSince && !v.sipSince) bits.push(`as of ${fmtDate(h.asOf)}`);
   if (S.owner === 'all' && owners().length > 1) bits.push(esc((h.owner || '').trim() || 'Self'));
   return bits.join(', ');
 }
@@ -839,7 +839,10 @@ function previewCalc(type, form) {
     cells.push(['Matures', fmtDate(v.maturityDate)]);
   }
   if (type === 'sgb' && v.maturityDate) cells.push(['Value', fmtINR(v.value) + (v.priced ? '' : '*')], ['Interest / 6 mo', fmtINR(v.coupon)], ['Matures', fmtDate(v.maturityDate)], ['Exit allowed from', fmtDate(v.exitFrom)]);
-  if (type === 'mf' && v.value) cells.push(['Current value', fmtINR(v.value)], ['Gain', fmtINR(v.value - v.invested)]);
+  if (type === 'mf' && v.value) {
+    cells.push(['Current value', (v.sipSince ? '≈ ' : '') + fmtINR(v.value)], ['Gain', fmtINR(v.value - v.invested)]);
+    if (v.sipSince) cells.push(['SIP since last update', fmtINR(v.sipSince)]);
+  }
   box.hidden = !cells.length;
   box.innerHTML = cells.map(([k, val]) => `<div><span>${k}</span><b>${val}</b></div>`).join('') + (type === 'sgb' && !v.priced ? '<p class="note" style="grid-column:1/-1">*At issue price. Set today’s gold price in Settings.</p>' : '');
 }

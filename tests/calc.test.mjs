@@ -209,3 +209,23 @@ test('PPF standing instruction: deposits since the balance date, calendar debits
   const noSi = K.reminders({ holdings: [{ ...h, siAmount: '' }], createdAt: '2026-12-01T00:00:00Z' }, '2026-12-05');
   assert.ok(noSi.some((r) => r.kind === 'deposit'), 'without an instruction the yearly minimum reminder stays');
 });
+
+test('monthly debits on the 29th–31st fall on the last day of shorter months', () => {
+  assert.deepEqual(K.siDates(30, '2027-01-15', '2027-04-30'), ['2027-01-30', '2027-02-28', '2027-03-30', '2027-04-30']);
+  assert.deepEqual(K.siDates(31, '2028-01-31', '2028-04-30'), ['2028-02-29', '2028-03-31', '2028-04-30'], 'leap February; strictly after the start');
+  assert.deepEqual(K.siDates(29, '2026-12-01', '2026-12-31'), ['2026-12-29']);
+});
+
+test('SIP: calendar debit on the SIP day, and instalments since the last update counted at cost', () => {
+  const h = { id: 'm', type: 'mf', name: 'Fund X', units: 100, nav: 50, invested: 4800, asOf: '2026-10-05', sipAmount: 1500, sipDay: 29 };
+  const v = K.mf(h, '2026-12-05');
+  assert.equal(v.sipSince, 2 * 1500, '29 Oct and 29 Nov');
+  assert.equal(v.value, 5000 + 3000);
+  assert.equal(v.invested, 4800 + 3000);
+  assert.equal(K.valueOf(h, '2026-12-05', {}).value, 8000, 'valueOf passes the date through');
+  assert.equal(K.mf({ ...h, sipAmount: '' }, '2026-12-05').value, 5000);
+  const feb = K.cashflows({ holdings: [h], reminders: [] }, '2027-02-01', '2027-02-28');
+  assert.deepEqual(feb.map((e) => [e.date, e.amount, e.dir]), [['2027-02-28', 1500, 'out']]);
+  const rem = K.reminders({ holdings: [h], createdAt: '2026-12-01T00:00:00Z' }, '2026-12-05');
+  assert.ok(rem.some((r) => r.kind === 'sip' && r.date === '2026-12-29'));
+});
