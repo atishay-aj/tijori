@@ -147,3 +147,45 @@ test('payout FD: valued at the deposit; monthly payout is the bank-discounted ra
   assert.equal(q.payoutEach, 1800);
   assert.equal(q.paidSoFar, 3600);
 });
+
+test('cash-flow calendar: payouts, instalments, SIPs, maturities, savings interest, money reminders', () => {
+  const data = {
+    settings: {},
+    holdings: [
+      { id: 'p', type: 'fd', institution: 'Bank A', principal: 120000, rate: 6, startDate: '2026-01-02', maturityDate: '2027-01-02', payout: 'monthly' },
+      { id: 'c', type: 'fd', institution: 'Bank A', principal: 100000, rate: 7.1, startDate: '2026-03-10', maturityDate: '2026-09-10', payout: 'cumulative' },
+      { id: 'r', type: 'rd', institution: 'Bank B', installment: 5000, rate: 7, startDate: '2026-01-15', months: 12 },
+      { id: 'm', type: 'mf', name: 'Index fund', units: 1, nav: 1, sipAmount: 3000, sipDay: 7 },
+      { id: 's', type: 'bank', institution: 'Bank C', balance: 100000, rate: 3, asOf: '2026-08-01', credit: 'quarterly' },
+    ],
+    reminders: [
+      { id: 'x', title: 'Insurance premium', date: '2026-09-20', repeat: 'yearly', amount: 24000, flow: 'out' },
+      { id: 'y', title: 'Rent received', date: '2026-01-05', repeat: 'monthly', amount: 15000, flow: 'in' },
+      { id: 'z', title: 'No money attached', date: '2026-09-21', repeat: 'none' },
+    ],
+  };
+  const sep = K.cashflows(data, '2026-09-01', '2026-09-30');
+  const by = (kind) => sep.filter((e) => e.kind === kind);
+  assert.deepEqual(by('payout').map((e) => [e.date, e.amount, e.dir]), [['2026-09-02', 597, 'in']], 'monthly FD payout on the 2nd');
+  assert.deepEqual(by('installment').map((e) => [e.date, e.amount, e.dir]), [['2026-09-15', 5000, 'out']]);
+  assert.deepEqual(by('sip').map((e) => [e.date, e.dir]), [['2026-09-07', 'out']]);
+  const mat = by('maturity');
+  assert.equal(mat.length, 1);
+  assert.equal(mat[0].date, '2026-09-10');
+  near(mat[0].amount, K.fd(data.holdings[1], '2026-09-10').maturityValue, 0.001);
+  const int = by('interest');
+  assert.equal(int.length, 1);
+  assert.equal(int[0].date, '2026-09-30');
+  near(int[0].amount, 100000 * 0.03 * 92 / 365, 0.01, 'interest for Jul–Sep');
+  assert.ok(int[0].est);
+  assert.deepEqual(sep.filter((e) => e.kind === 'custom').map((e) => [e.title, e.dir]), [['Rent received', 'in'], ['Insurance premium', 'out']]);
+  assert.ok(!sep.some((e) => e.title === 'No money attached'), 'reminders without money stay off the calendar');
+  const t = K.flowTotals(sep);
+  near(t.in, 597 + mat[0].amount + int[0].amount + 15000, 0.01);
+  near(t.out, 5000 + 3000 + 24000, 0.01);
+  near(t.net, t.in - t.out, 0.001);
+  const year = K.cashflows(data, '2026-01-01', '2026-12-31');
+  assert.equal(year.filter((e) => e.kind === 'payout').length, 11, 'first payout a month after the start: Feb..Dec');
+  assert.equal(year.filter((e) => e.kind === 'installment').length, 12);
+  assert.equal(year.filter((e) => e.kind === 'interest').length, 4, 'savings interest at all four quarter ends');
+});

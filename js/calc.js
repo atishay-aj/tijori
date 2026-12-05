@@ -272,6 +272,97 @@ export function reminders(data, today, { from = addDays(today, -60), to = addDay
     .sort((a, b) => a.date.localeCompare(b.date) || a.title.localeCompare(b.title));
 }
 
+/* ---------- cash-flow calendar ---------- */
+
+/**
+ * Every expected credit (+) and debit (−) between `from` and `to`, from your holdings and money reminders.
+ * Each event: { date, amount, dir: 'in' | 'out', title, sub, holdingId, kind, est } — `est` marks estimates.
+ */
+export function cashflows(data, from, to) {
+  const out = [];
+  const ctx = data.settings || {};
+  const add = (e) => { if (e.date >= from && e.date <= to && e.amount > 0) out.push(e); };
+  const label = (h) => [h.institution, h.name].filter(Boolean).join(' · ');
+  for (const h of data.holdings || []) {
+    const base = { holdingId: h.id, sub: label(h), owner: (h.owner || '').trim() || 'Self', type: h.type };
+    if (h.type === 'fd' && validDate(h.startDate) && validDate(h.maturityDate)) {
+      const v = fd(h, h.maturityDate);
+      if (v.payoutEach) {
+        const months = h.payout === 'monthly' ? 1 : 3;
+        for (let k = 1; k < 1000; k++) {
+          const d = addMonths(h.startDate, k * months);
+          if (d > h.maturityDate || d > to) break;
+          add({ ...base, kind: 'payout', date: d, amount: v.payoutEach, dir: 'in', title: 'FD interest payout' });
+        }
+      }
+      add({ ...base, kind: 'maturity', date: h.maturityDate, amount: v.maturityValue, dir: 'in', title: h.autoRenew ? 'FD matures (auto-renews)' : 'FD matures' });
+    }
+    if (h.type === 'rd' && validDate(h.startDate) && +h.months > 0) {
+      const v = rd(h, h.startDate);
+      for (let i = 0; i < +h.months; i++) add({ ...base, kind: 'installment', date: addMonths(h.startDate, i), amount: num(h.installment), dir: 'out', title: 'RD instalment' });
+      add({ ...base, kind: 'maturity', date: v.maturityDate, amount: v.maturityValue, dir: 'in', title: 'RD matures' });
+    }
+    if (h.type === 'mf' && num(h.sipAmount) > 0 && +h.sipDay >= 1) {
+      const day = String(Math.min(28, +h.sipDay)).padStart(2, '0');
+      for (let d = `${from.slice(0, 8)}${day}`; d <= to; d = addMonths(d, 1)) add({ ...base, kind: 'sip', date: d, amount: num(h.sipAmount), dir: 'out', title: 'SIP debit' });
+    }
+    if (h.type === 'nsc' && validDate(h.purchaseDate)) {
+      const v = nsc(h, h.purchaseDate);
+      add({ ...base, kind: 'maturity', date: v.maturityDate, amount: v.maturityValue, dir: 'in', title: 'NSC matures' });
+    }
+    if (h.type === 'ppf' && validDate(h.openDate)) {
+      const end = ppfMaturity(h.openDate);
+      for (let y = +from.slice(0, 4); y <= +to.slice(0, 4); y++) {
+        if (`${y}-03-31` < end) add({ ...base, kind: 'deposit', date: `${y}-03-31`, amount: num(h.yearly), dir: 'out', title: 'PPF yearly deposit (planned)', est: true });
+      }
+      add({ ...base, kind: 'maturity', date: end, amount: num(h.balance), dir: 'in', title: 'PPF matures (at today’s balance)', est: true });
+    }
+    if (h.type === 'sgb' && validDate(h.issueDate)) {
+      const v = sgb(h, h.issueDate, ctx);
+      for (let k = 1; k <= 16; k++) add({ ...base, kind: 'coupon', date: addMonths(h.issueDate, 6 * k), amount: v.coupon, dir: 'in', title: 'Gold bond interest' });
+      add({ ...base, kind: 'maturity', date: v.maturityDate, amount: v.value, dir: 'in', title: 'Gold bond matures (at today’s gold price)', est: true });
+    }
+    if (h.type === 'bank' && num(h.rate) > 0 && num(h.balance) > 0) {
+      const monthly = h.credit === 'monthly';
+      for (let d = lastCredit(from, monthly), guard = 0; d <= to && guard < 400; guard++) {
+        const next = nextCredit(d, monthly);
+        if (next > to) break;
+        add({ ...base, kind: 'interest', date: next, amount: (num(h.balance) * num(h.rate) / 100 * days(d, next)) / 365, dir: 'in', title: 'Savings interest credit', est: true });
+        d = next;
+      }
+    }
+  }
+  for (const r of data.reminders || []) {
+    if (!validDate(r.date) || !(+r.amount > 0) || !['in', 'out'].includes(r.flow)) continue;
+    const step = { monthly: 1, quarterly: 3, halfyearly: 6, yearly: 12 }[r.repeat];
+    for (let i = 0; i < 400; i++) {
+      const d = step ? addMonths(r.date, step * i) : r.date;
+      if (d > to || (r.until && d > r.until)) break;
+      add({ kind: 'custom', customId: r.id, date: d, amount: +r.amount, dir: r.flow, title: r.title, sub: r.note || '' });
+      if (!step) break;
+    }
+  }
+  return out.sort((a, b) => a.date.localeCompare(b.date) || (a.dir === b.dir ? b.amount - a.amount : a.dir === 'in' ? -1 : 1));
+}
+
+/** The credit date after `d`: next month end (monthly) or next quarter end (quarterly). */
+function nextCredit(d, monthly) {
+  let [y, m] = d.split('-').map(Number);
+  for (let i = 0; i < 24; i++) {
+    const end = iso(new Date(Date.UTC(y, m, 0)));
+    if (end > d && (monthly || m % 3 === 0)) return end;
+    m++; if (m === 13) { m = 1; y++; }
+  }
+  return d;
+}
+
+/** Totals for a list of cash-flow events. */
+export function flowTotals(list) {
+  const inn = list.filter((e) => e.dir === 'in').reduce((s, e) => s + e.amount, 0);
+  const outt = list.filter((e) => e.dir === 'out').reduce((s, e) => s + e.amount, 0);
+  return { in: inn, out: outt, net: inn - outt };
+}
+
 /** Split into the lists the Reminders screen shows. Past info-only items (coupons) drop off by themselves. */
 export function bucket(list, today) {
   const open = list.filter((r) => !r.done);

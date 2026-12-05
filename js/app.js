@@ -3,7 +3,7 @@ import * as store from './store.js';
 import { TYPES, TYPE_ORDER, icon } from './types.js';
 import * as sync from './sync.js';
 import { mergeData } from './merge.js';
-import { valueOf, summarize, reminders, bucket, toICS, fmtINR, fmtShort, fmtDate, fmtIn, monShort, todayISO, addDays, addMonths, addYears, days } from './calc.js';
+import { cashflows, flowTotals, valueOf, summarize, reminders, bucket, toICS, fmtINR, fmtShort, fmtDate, fmtIn, monShort, todayISO, addDays, addMonths, addYears, days } from './calc.js';
 
 /* ---------------- state ---------------- */
 
@@ -20,6 +20,7 @@ const S = {
   lastActive: Date.now(),
   hiddenAt: 0,
   showLater: false,
+  cal: { mode: 'month', anchor: null, sel: null },
   sync: { status: 'idle', msg: '', lastSync: null, foreign: null },
 };
 
@@ -73,7 +74,7 @@ async function boot() {
 }
 
 function paintChrome() {
-  const tabs = { home: ['home', 'Overview'], holdings: ['list', 'Holdings'], reminders: ['bell', 'Reminders'], settings: ['gear', 'Settings'] };
+  const tabs = { home: ['home', 'Overview'], holdings: ['list', 'Holdings'], calendar: ['cal', 'Calendar'], reminders: ['bell', 'Reminders'], settings: ['gear', 'Settings'] };
   for (const b of $$('#tabs .tab')) b.innerHTML = icon(tabs[b.dataset.view][0]) + `<span>${tabs[b.dataset.view][1]}</span>`;
   $('[data-act="lock"]').innerHTML = icon('lock');
   $('#fab').innerHTML = icon('plus') + '<span>Add</span>';
@@ -366,7 +367,7 @@ function snapshot() {
 
 /* ---------------- render ---------------- */
 
-const VIEWS = { home: renderHome, holdings: renderHoldings, reminders: renderReminders, settings: renderSettings };
+const VIEWS = { home: renderHome, holdings: renderHoldings, calendar: renderCalendar, reminders: renderReminders, settings: renderSettings };
 
 function render() {
   if (!S.key) return;
@@ -566,6 +567,101 @@ function renderReminders() {
     ${b.later.length > 8 ? `<button class="btn ghost" data-act="toggle-later">${S.showLater ? 'Show fewer' : `Show all ${b.later.length}`}</button>` : ''}</section>` : ''}
   ${sec('Done recently', doneRecent)}
   <p class="note">Maturities, RD instalments, SIP debits, PPF yearly deposits, gold-bond interest and stale balances are added automatically from your holdings.</p>`;
+}
+
+/* Calendar: money in and out by week, month or year */
+const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+const dow = (d) => (new Date(d + 'T00:00:00Z').getUTCDay() + 6) % 7; // Monday = 0
+const weekStart = (d) => addDays(d, -dow(d));
+const cellAmt = (n) => (S.masked ? '•••' : fmtShort(n).replace('₹', ''));
+
+function calRange() {
+  const c = S.cal;
+  c.anchor ||= today();
+  if (c.mode === 'week') { const from = weekStart(c.anchor); return { from, to: addDays(from, 6) }; }
+  if (c.mode === 'year') { const y = c.anchor.slice(0, 4); return { from: `${y}-01-01`, to: `${y}-12-31` }; }
+  const from = c.anchor.slice(0, 8) + '01';
+  return { from, to: addDays(addMonths(from, 1), -1) };
+}
+
+function calTitle(from, to) {
+  const c = S.cal;
+  if (c.mode === 'year') return from.slice(0, 4);
+  if (c.mode === 'month') return `${MONTHS[+from.slice(5, 7) - 1]} ${from.slice(0, 4)}`;
+  return `${+from.slice(8)} ${monShort(from)} – ${+to.slice(8)} ${monShort(to)}`;
+}
+
+function flowRow(e) {
+  const sign = e.dir === 'in' ? '+' : '−';
+  const act = e.customId ? `data-act="edit-rem" data-id="${e.customId}"` : `data-act="edit" data-id="${e.holdingId}"`;
+  return `<button class="flow" ${act}>
+    <div class="date"><b>${+e.date.slice(8)}</b><span>${monShort(e.date)}</span></div>
+    <div style="min-width:0"><div class="ttl">${esc(e.title)}</div><div class="sub">${esc(e.sub || '')}${e.owner && owners().length > 1 && S.owner === 'all' ? ' · ' + esc(e.owner) : ''}</div></div>
+    <span class="amt ${e.dir} money">${S.masked ? sign + ' ₹•••' : sign + (e.est ? '≈' : '') + fmtINR(e.amount)}</span></button>`;
+}
+
+function renderCalendar() {
+  const t = today();
+  const c = S.cal;
+  const { from, to } = calRange();
+  const ev = cashflows({ ...S.data, holdings: visibleHoldings() }, from, to);
+  const tot = flowTotals(ev);
+  const on = (d) => ev.filter((e) => e.date === d);
+  let body = '';
+
+  if (c.mode === 'month') {
+    const n = +to.slice(8);
+    const cells = Array.from({ length: dow(from) }, () => '<span class="day pad"></span>');
+    for (let i = 0; i < n; i++) {
+      const d = addDays(from, i), list = on(d), f = flowTotals(list);
+      cells.push(`<button class="day${d === t ? ' today' : ''}${d === c.sel ? ' sel' : ''}${d < t ? ' past' : ''}" data-act="cal-day" data-v="${d}" aria-label="${+d.slice(8)} ${monShort(d)}${list.length ? ': ' + list.length + ' item' + (list.length > 1 ? 's' : '') : ''}">
+        <span class="dn">${i + 1}</span>${f.in ? `<span class="in">+${cellAmt(f.in)}</span>` : ''}${f.out ? `<span class="out">−${cellAmt(f.out)}</span>` : ''}</button>`);
+    }
+    const shown = c.sel && c.sel >= from && c.sel <= to ? on(c.sel) : ev;
+    body = `<div class="calgrid">${['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].map((x) => `<span class="dow">${x}</span>`).join('')}${cells.join('')}</div>
+      <section class="sec"><h2 class="ch">${c.sel && c.sel >= from && c.sel <= to ? fmtDate(c.sel) + (c.sel === t ? ' · today' : '') : 'This month'}
+        ${c.sel ? '<button class="linkbtn aside" data-act="cal-day" data-v="">Show whole month</button>' : ''}</h2>
+        <div class="card flush">${shown.length ? shown.map(flowRow).join('') : '<p class="empty-day" style="padding:14px">Nothing coming in or going out.</p>'}</div></section>`;
+  } else if (c.mode === 'week') {
+    const rows = [];
+    for (let i = 0; i < 7; i++) {
+      const d = addDays(from, i), list = on(d);
+      rows.push(`<div class="weekday${d === t ? ' today' : ''}">${['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'][i]} ${+d.slice(8)} ${monShort(d)}${d === t ? ' · today' : ''}</div>`);
+      rows.push(list.length ? list.map(flowRow).join('') : '<div class="empty-day">—</div>');
+    }
+    body = `<div class="card flush">${rows.join('')}</div>`;
+  } else {
+    const y = from.slice(0, 4);
+    const months = MONTHS.map((name, i) => {
+      const mFrom = `${y}-${String(i + 1).padStart(2, '0')}-01`, mTo = addDays(addMonths(mFrom, 1), -1);
+      const list = ev.filter((e) => e.date >= mFrom && e.date <= mTo), f = flowTotals(list);
+      // name the biggest events, maturities first, e.g. "FD matures, Rent received +3"
+      const names = [...new Set([...list].sort((a, b) => (b.kind === 'maturity') - (a.kind === 'maturity') || b.amount - a.amount).map((e) => e.title.replace(/ \(.*/, '')))];
+      const notes = names.length ? names.slice(0, 2).join(', ') + (names.length > 2 ? ` +${names.length - 2}` : '') : '—';
+      return `<button class="yrow${mFrom.slice(0, 7) === t.slice(0, 7) ? ' now' : ''}" data-act="cal-month" data-v="${mFrom}">
+        <span class="mo">${name.slice(0, 3)}</span><span class="ev">${esc(notes)}</span>
+        <span class="nums">${f.in ? `<span class="in money" style="color:var(--good)">+${S.masked ? '•••' : fmtShort(f.in)}</span>` : ''}${f.in && f.out ? '<br>' : ''}${f.out ? `<span class="money" style="color:var(--bad)">−${S.masked ? '•••' : fmtShort(f.out)}</span>` : ''}</span></button>`;
+    });
+    body = `<div class="card flush">${months.join('')}</div>`;
+  }
+
+  return `
+  <div class="row between">
+    <div class="seg" role="group" aria-label="Calendar range">${['week', 'month', 'year'].map((m) => `<button data-act="cal-mode" data-v="${m}" aria-pressed="${c.mode === m}">${m[0].toUpperCase() + m.slice(1)}</button>`).join('')}</div>
+    <button class="btn small" data-act="new-rem">${icon('plus')}Money reminder</button>
+  </div>
+  <div class="calbar"><button class="iconbtn" data-act="cal-step" data-v="-1" aria-label="Previous">${icon('back')}</button>
+    <h2>${calTitle(from, to)}</h2>
+    <button class="iconbtn" data-act="cal-step" data-v="1" aria-label="Next">${icon('chev')}</button></div>
+  ${(c.mode === 'year' ? from.slice(0, 4) !== t.slice(0, 4) : !(t >= from && t <= to)) ? '<div class="row" style="justify-content:center;margin-top:-8px"><button class="linkbtn" data-act="cal-today">Back to today</button></div>' : ''}
+  ${ownerChips()}
+  <div class="tiles flowtiles">
+    <div class="tile"><div class="k">Money in</div><div class="v in money">${S.masked ? '₹ •••' : fmtShort(tot.in)}</div></div>
+    <div class="tile"><div class="k">Money out</div><div class="v out money">${S.masked ? '₹ •••' : fmtShort(tot.out)}</div></div>
+    <div class="tile"><div class="k">Net</div><div class="v money">${S.masked ? '₹ •••' : (tot.net < 0 ? '−' : '+') + fmtShort(Math.abs(tot.net))}</div></div>
+  </div>
+  ${body}
+  <p class="note">From your holdings: FD payouts and maturities, RD instalments, SIPs, gold-bond interest, savings interest and planned PPF deposits. ≈ marks estimates. To show bills or income, add a money reminder with an amount and “I pay” or “I receive”.</p>`;
 }
 
 /* Settings */
@@ -774,6 +870,7 @@ function openReminderEditor(r) {
     <div class="field half"><label for="r_date">Date <span class="req">*</span></label><input type="date" id="r_date" name="date" value="${esc(x.date)}" required></div>
     <div class="field half"><label for="r_rep">Repeats</label><select id="r_rep" name="repeat">${[['none', 'Once'], ['monthly', 'Every month'], ['quarterly', 'Every 3 months'], ['halfyearly', 'Every 6 months'], ['yearly', 'Every year']].map(([v, l]) => `<option value="${v}" ${x.repeat === v ? 'selected' : ''}>${l}</option>`).join('')}</select></div>
     <div class="field half"><label for="r_amt">Amount</label><div class="affix"><span>₹</span><input type="text" inputmode="decimal" id="r_amt" name="amount" value="${esc(x.amount || '')}"></div></div>
+    <div class="field half"><label for="r_flow">Money</label><select id="r_flow" name="flow">${[['', 'None'], ['out', 'I pay (money out)'], ['in', 'I receive (money in)']].map(([v, l]) => `<option value="${v}" ${(x.flow ?? (x.amount ? 'out' : '')) === v ? 'selected' : ''}>${l}</option>`).join('')}</select></div>
     <div class="field half"><label for="r_lead">Remind me</label><select id="r_lead" name="lead">${[[0, 'On the day'], [1, '1 day before'], [3, '3 days before'], [7, 'A week before'], [30, 'A month before']].map(([v, l]) => `<option value="${v}" ${+x.lead === v ? 'selected' : ''}>${l}</option>`).join('')}</select></div>
     <div class="field"><label for="r_note">Note</label><input type="text" id="r_note" name="note" value="${esc(x.note || '')}"></div>
     <p class="errbox" id="ferr" hidden style="grid-column:span 2"></p></form>`,
@@ -782,7 +879,7 @@ function openReminderEditor(r) {
     e.preventDefault();
     const f = e.target.elements;
     if (!f.title.value.trim() || !f.date.value) { $('#ferr').textContent = 'Add a title and a date.'; $('#ferr').hidden = false; return; }
-    const v = { title: f.title.value.trim(), date: f.date.value, repeat: f.repeat.value, amount: num(f.amount.value) || '', lead: +f.lead.value, note: f.note.value.trim() };
+    const v = { title: f.title.value.trim(), date: f.date.value, repeat: f.repeat.value, amount: num(f.amount.value) || '', flow: f.flow.value, lead: +f.lead.value, note: f.note.value.trim() };
     v.updatedAt = new Date().toISOString();
     if (r) Object.assign(r, v); else S.data.reminders.push({ id: uid(), ...v });
     save(); closeSheet(); rerender(); toast('Reminder saved');
@@ -1298,6 +1395,15 @@ const ACTIONS = {
   'edit-rem': (el) => openReminderEditor(S.data.reminders.find((r) => r.id === el.dataset.id)),
   'del-rem': (el) => { S.data.reminders = S.data.reminders.filter((r) => r.id !== el.dataset.id); S.data.deleted[el.dataset.id] = new Date().toISOString(); save(); closeSheet(); rerender(); toast('Reminder deleted'); },
   'toggle-later': () => { S.showLater = !S.showLater; rerender(); },
+  'cal-mode': (el) => { S.cal.mode = el.dataset.v; S.cal.sel = null; rerender(); },
+  'cal-step': (el) => {
+    const n = +el.dataset.v, c = S.cal;
+    c.anchor = c.mode === 'week' ? addDays(c.anchor, 7 * n) : c.mode === 'year' ? addYears(c.anchor, n) : addMonths(c.anchor.slice(0, 8) + '01', n);
+    c.sel = null; rerender();
+  },
+  'cal-today': () => { S.cal.anchor = today(); S.cal.sel = null; rerender(); },
+  'cal-day': (el) => { S.cal.sel = el.dataset.v && el.dataset.v !== S.cal.sel ? el.dataset.v : null; rerender(); },
+  'cal-month': (el) => { S.cal.mode = 'month'; S.cal.anchor = el.dataset.v; S.cal.sel = null; rerender(); },
   ics: () => exportICS(),
   'notify-on': () => enableNotify(),
   chpass: () => changePassphrase(),
