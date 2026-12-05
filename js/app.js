@@ -305,9 +305,21 @@ function enterApp(key, data) {
   S._afterSignIn = false;
 }
 
+/** Only web links (https) may be stored and opened: a pasted javascript: or data: link must never run. */
+const safeLink = (u) => { try { const x = new URL(String(u).trim()); return x.protocol === 'https:' ? x.href : null; } catch { return null; } };
+const linkLabel = (u) => { try { const x = new URL(u); return x.host.replace(/^www\./, '') + (x.host.includes('mail.google') ? ' message' : ''); } catch { return u; } };
+const last4Of = (h) => String(h.accountNo || '').replace(/\s/g, '').slice(-4) || h.last4 || '';
+
 function migrate(d) {
   const b = blankData();
-  return { ...b, ...d, settings: { ...b.settings, ...(d.settings || {}) } };
+  const out = { ...b, ...d, settings: { ...b.settings, ...(d.settings || {}) } };
+  for (const h of out.holdings || []) {
+    if (!h.accountNo && ['fd', 'rd', 'nsc'].includes(h.type)) {
+      const m = String(h.name || '').match(/\d{8,}/);
+      if (m) h.accountNo = m[0];
+    }
+  }
+  return out;
 }
 
 function lock(reason) {
@@ -504,7 +516,7 @@ function metaOf(h, v, t, withInst) {
   const bits = [];
   if (withInst && h.institution) bits.push(esc(h.institution));
   switch (h.type) {
-    case 'bank': bits.push(TYPES.bank.fields[2].opts.find((o) => o[0] === h.acctType)?.[1] || 'Savings'); if (h.last4) bits.push('••' + esc(h.last4));
+    case 'bank': bits.push(TYPES.bank.fields[2].opts.find((o) => o[0] === h.acctType)?.[1] || 'Savings'); if (last4Of(h)) bits.push('••' + esc(last4Of(h)));
       if (v.accrued) bits.push(`${h.rate}%, ≈${S.masked ? '•••' : fmtINR(v.accrued)} interest since ${fmtDate(v.accruedFrom)}`); break;
     case 'fd': bits.push(`${h.rate}%`, v.matured ? `matured ${fmtDate(h.maturityDate)}` : `matures ${fmtDate(h.maturityDate)} (${fmtIn(days(t, h.maturityDate))})`); if (v.payoutEach) bits.push(`≈${S.masked ? '•••' : fmtINR(v.payoutEach)}/${v.payoutEvery} paid out`); break;
     case 'rd': bits.push(`${S.masked ? '₹•••' : fmtINR(h.installment)}/mo`, `${v.paid}/${v.total} paid`, `${h.rate}%`); break;
@@ -528,7 +540,7 @@ function itemRow(r, t, showType) {
   else if (r.maturityDate && days(t, r.maturityDate) <= 30) pill = `<span class="pill warn">${fmtIn(days(t, r.maturityDate))}</span>`;
   if (h.type === 'sgb' && !r.priced) pill = `<span class="pill warn">Set gold price</span>`;
   return `<li><button class="item" data-act="edit" data-id="${h.id}">
-    <span class="t">${showType ? `<span class="tag" style="color:${tcolor(h.type)}">${TYPES[h.type].short}</span>` : ''}${esc(showType ? titleOf(h) : (h.name || h.institution || titleOf(h)))} ${pill}</span>
+    <span class="t">${showType ? `<span class="tag" style="color:${tcolor(h.type)}">${TYPES[h.type].short}</span>` : ''}${esc(showType ? titleOf(h) : (h.name || h.institution || titleOf(h)))} ${pill}${h.links?.length ? `<span class="clip" title="${h.links.length} document link${h.links.length > 1 ? 's' : ''}">${icon('clip')}</span>` : ''}</span>
     <span class="v money">${money(r.value)}</span>
     <span class="m">${metaOf(h, r, t, !showType && h.name && h.institution)}</span>
     <span class="g ${showGain ? (gain >= 0 ? 'up' : 'down') : ''}">${showGain ? (S.masked ? '•••' : `${gain >= 0 ? '+' : '−'}${fmtShort(Math.abs(gain)).replace('−', '')} (${pctOf(gain, r.invested).toFixed(1)}%)`) : ''}</span>
@@ -541,7 +553,11 @@ function renderHoldings() {
   const q = S.query.trim().toLowerCase();
   let hs = visibleHoldings();
   if (S.typeFilter) hs = hs.filter((h) => h.type === S.typeFilter);
-  if (q) hs = hs.filter((h) => [h.name, h.institution, h.owner, h.notes, h.folio, TYPES[h.type].label].join(' ').toLowerCase().includes(q));
+  if (q) {
+    const qd = q.replace(/[\s-]/g, '');
+    hs = hs.filter((h) => [h.name, h.institution, h.owner, h.notes, h.folio, TYPES[h.type].label].join(' ').toLowerCase().includes(q)
+      || (qd.length >= 3 && [h.accountNo, h.folio, h.last4].some((n) => String(n || '').replace(/[\s/-]/g, '').toLowerCase().includes(qd))));
+  }
   const sum = summarize(hs, t, d.settings);
   const groups = S.groupBy === 'type'
     ? TYPE_ORDER.map((ty) => ({ key: ty, rows: sum.rows.filter((r) => r.h.type === ty) })).filter((g) => g.rows.length)
@@ -552,7 +568,7 @@ function renderHoldings() {
     <div class="seg" role="group" aria-label="Group by"><button data-act="groupby" data-v="type" aria-pressed="${S.groupBy === 'type'}">By type</button><button data-act="groupby" data-v="inst" aria-pressed="${S.groupBy === 'inst'}">By bank</button></div>
     <span class="note num">${sum.rows.length} holdings, <b class="money" style="color:var(--ink)">${money(sum.total)}</b></span>
   </div>
-  <input type="search" id="q" placeholder="Search name, bank, folio…" value="${esc(S.query)}" aria-label="Search holdings">
+  <input type="search" id="q" placeholder="Search name, bank or number…" value="${esc(S.query)}" aria-label="Search holdings">
   ${ownerChips()}
   ${S.typeFilter ? `<div class="chips"><button class="chip" aria-pressed="true" data-act="type" data-v="">${TYPES[S.typeFilter].plural} ✕</button></div>` : ''}
   ${groups.length ? groups.map((g) => {
@@ -783,7 +799,13 @@ function fieldHTML(f, h) {
     case 'select': input = `<select id="${id}" name="${f.k}">${f.opts.map(([ov, ol]) => `<option value="${ov}" ${String(v) === ov ? 'selected' : ''}>${ol}</option>`).join('')}</select>`; break;
     case 'check': return `<div class="field"><label class="check"><input type="checkbox" id="${id}" name="${f.k}" ${v === true || v === 'true' ? 'checked' : ''}> ${esc(f.label)}</label>${hint}</div>`;
     case 'textarea': input = `<textarea id="${id}" name="${f.k}" placeholder="${esc(f.ph || '')}">${esc(v)}</textarea>`; break;
-    default: input = `<input type="text" id="${id}" name="${f.k}" value="${esc(v)}" ${f.req ? 'required' : ''} ${f.list ? `list="dl_${f.list}"` : ''} ${f.max ? `maxlength="${f.max}"` : ''} ${f.pattern ? `pattern="${f.pattern}" inputmode="numeric"` : ''} autocomplete="off" placeholder="${esc(f.ph || '')}">`;
+    case 'links': {
+      const list = (Array.isArray(v) ? v : []).map(safeLink).filter(Boolean);
+      input = `${list.length ? `<div class="doclinks">${list.map((u) => `<a class="doc" href="${esc(u)}" target="_blank" rel="noopener noreferrer">${icon('clip')}<span>${esc(linkLabel(u))}</span></a>`).join('')}</div>` : ''}
+        <textarea id="${id}" name="${f.k}" rows="2" spellcheck="false" placeholder="${esc(f.ph || '')}">${esc(list.join('\n'))}</textarea>`;
+      break;
+    }
+    default: input = `<input type="text" id="${id}" name="${f.k}" value="${esc(v)}" ${f.mono ? 'class="mono" spellcheck="false" autocapitalize="characters"' : ''} ${f.req ? 'required' : ''} ${f.list ? `list="dl_${f.list}"` : ''} ${f.max ? `maxlength="${f.max}"` : ''} ${f.pattern ? `pattern="${f.pattern}" inputmode="numeric"` : ''} autocomplete="off" placeholder="${esc(f.ph || '')}">`;
   }
   const quick = f.tenure ? `<div class="quick" data-tenure="${f.tenure}">${[['6m', 6], ['1y', 12], ['2y', 24], ['3y', 36], ['5y', 60]].map(([l, m]) => `<button type="button" data-act="tenure" data-m="${m}">${l}</button>`).join('')}</div>` : '';
   const sug = f.scheme ? `<ul class="suggest" id="schemeSug" hidden></ul>` : '';
@@ -817,6 +839,7 @@ function readForm(type, form) {
     if (!el) continue;
     if (f.kind === 'check') h[f.k] = el.checked;
     else if (f.kind === 'money' || f.kind === 'pct' || f.kind === 'num') h[f.k] = el.value.trim() === '' ? '' : num(el.value);
+    else if (f.kind === 'links') h[f.k] = el.value.split(/\s+/).filter(Boolean);
     else h[f.k] = el.value.trim();
   }
   return h;
@@ -855,7 +878,12 @@ function submitHolding(type, existing, form) {
   const err = $('#ferr');
   if (missing.length) { err.textContent = 'Please fill in: ' + missing.map((f) => f.label).join(', '); err.hidden = false; form.elements[missing[0].k]?.focus(); return; }
   if (type === 'fd' && h.maturityDate <= h.startDate) { err.textContent = 'Maturity date must be after the start date.'; err.hidden = false; return; }
-  if (h.last4 && !/^\d{0,4}$/.test(h.last4)) { err.textContent = 'Last 4 digits should be up to 4 numbers.'; err.hidden = false; return; }
+  if (h.links) {
+    const bad = h.links.filter((u) => !safeLink(u));
+    if (bad.length) { err.textContent = `Links must be full web addresses starting with https:// (check “${bad[0].slice(0, 40)}”).`; err.hidden = false; return; }
+    h.links = h.links.map(safeLink);
+  }
+  if (h.accountNo) h.accountNo = h.accountNo.replace(/\s+/g, ' ').trim();
   const now = new Date().toISOString();
   if (existing) Object.assign(existing, h, { updatedAt: now });
   else S.data.holdings.push({ id: uid(), type, ...h, createdAt: now, updatedAt: now });

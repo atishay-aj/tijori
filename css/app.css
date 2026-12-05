@@ -340,6 +340,14 @@ input[aria-invalid="true"] { border-color: var(--out); }
 .suggest li:first-child button { border-top: 0; }
 .suggest button:hover { background: var(--well); }
 
+input.mono { font-variant-numeric: tabular-nums; letter-spacing: .04em; }
+.doclinks { display: flex; flex-direction: column; gap: 6px; }
+a.doc { display: flex; align-items: center; gap: 8px; padding: 9px 12px; border: 1px solid var(--line); border-radius: 12px; color: var(--primary); font-weight: 600; text-decoration: none; min-height: 44px; overflow: hidden; }
+a.doc span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+a.doc:hover { background: var(--well); }
+.item .t .clip { color: var(--ink-3); display: inline-flex; }
+.item .t .clip .ic { width: 16px; height: 16px; }
+
 /* ---------- lock screen ---------- */
 body.locked .top .tools, body.locked .bnav, body.locked .fab { display: none !important; }
 .gate { min-height: calc(100dvh - 150px); display: grid; place-items: center; }
